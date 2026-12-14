@@ -7,11 +7,27 @@ reference image — for figure drawing, comics, storyboards and layout.
 Think of the wooden artist's mannequin on your desk, with a movable camera, a
 real lens for foreshortening, and storyboard shot presets.
 
-**Status: early development.** The app shows the generated wooden mannequin
-with live body sliders and presets, one light, and an orbit camera with a real
-lens. The core rig (posing with joint limits, two-bone IK, mirroring, files)
-is done and tested headless; the posing UI, camera presets, more lights,
-styles and export are on the way.
+**Status: early development.** Build a figure with the body sliders and
+presets, pose it by dragging hands and feet or turning joints with rotation
+rings, and frame it with an orbit camera and a real lens. Camera presets,
+saved shots, more lights, styles and export are on the way.
+
+## Posing
+
+| Action | How |
+|---|---|
+| Select a joint | click a body part, or pick it in the joint list (Esc clears) |
+| Move a hand or foot (IK) | drag it; the arm or leg follows |
+| Turn a joint | drag one of its rings: red bends, green twists, blue tilts sideways, white turns about your line of sight |
+| Swing a part | drag any other part |
+| Move the figure | drag the pelvis; Shift + drag raises or lowers it with the feet planted |
+| Exact angles | the Pose page: bend, twist and side for the selected joint |
+| Pose presets | the Pose page buttons, or keys 1 to 9 in the view |
+| Mirror, copy a side | Ctrl+M, or the Pose page buttons |
+| Reset | joint, limb or the whole pose from the Pose page |
+| Undo, redo | Ctrl+Z, Ctrl+Shift+Z (or Ctrl+Y) |
+
+Joint limits always apply: an elbow can't bend backwards.
 
 ## Camera controls
 
@@ -73,10 +89,10 @@ desktop driver provides.
 ## Layout
 
 ```
-include/core, src/core   proportions, skeleton, pose, IK, mesh, camera, scene, files -- no GTK
+include/core, src/core   proportions, skeleton, pose, IK, mesh, camera, editing, scene, files -- no GTK
 src/selftest.cpp         checks the core headless
 include/ui, src/ui       the GTK app: window, sidebar, GL viewport
-shaders/                 GLSL ES (skinned body, floor), compiled into the binary
+shaders/                 GLSL ES (skinned body, floor, overlays), compiled into the binary
 data/                    icon, .desktop, resource list
 ```
 

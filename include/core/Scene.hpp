@@ -13,6 +13,12 @@ namespace mannequin {
 struct Placement {
     Vec3 position{};
     double heading_deg = 0;
+
+    Quat rotation() const { return Quat::axis_angle({0, 1, 0}, deg2rad(heading_deg)); }
+    Mat4 matrix() const { return Mat4::rigid(rotation(), position); }
+    Vec3 to_world(const Vec3& p) const { return position + rotation().rotate(p); }
+    Vec3 to_figure(const Vec3& p) const { return rotation().conjugate().rotate(p - position); }
+    Vec3 dir_to_figure(const Vec3& d) const { return rotation().conjugate().rotate(d); }
 };
 
 struct Figure {

@@ -11,6 +11,10 @@ constexpr double kMinFocalMm = 18.0, kMaxFocalMm = 200.0;
 
 double vertical_fov(double focal_mm);  // radians
 
+struct Ray {
+    Vec3 origin, dir;  // dir is unit length
+};
+
 struct Camera {
     Vec3 target{0, 1.0, 0};  // the point orbited around
     double distance = 4.0;   // metres from target to eye
@@ -33,6 +37,10 @@ struct Camera {
     // Change lens. With keep_subject_size the camera moves so the target plane
     // keeps its size on screen (a dolly zoom): only the perspective changes.
     void set_focal(double mm, bool keep_subject_size = false);
+    // Screen <-> world. NDC runs -1..1, y up; z is depth (-1 near .. 1 far).
+    Vec3 project(double aspect, const Vec3& world) const;
+    Ray ray(double aspect, double ndc_x, double ndc_y) const;
+
     // Aim at the middle of a box and back off until its height fills `fill` of the frame.
     void frame(const Vec3& lo, const Vec3& hi, double aspect, double fill = 0.85);
 };

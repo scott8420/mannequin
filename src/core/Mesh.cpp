@@ -23,7 +23,7 @@ public:
         auto add = [&](Vec3 p) {
             MeshVertex v;
             v.position = p;
-            v.joint[0] = v.joint[1] = static_cast<int>(joint);
+            v.joint[0] = v.joint[1] = v.pick = static_cast<int>(joint);
             m_.vertices.push_back(v);
         };
         add(at(0, 0));
@@ -57,7 +57,8 @@ public:
             for (std::uint32_t v : {a, b, c}) m_.vertices[v].normal = m_.vertices[v].normal + n;
         }
         for (std::uint32_t v = base; v < m_.vertices.size(); ++v) m_.vertices[v].normal = normalize(m_.vertices[v].normal);
-        m_.parts.push_back({joint, first, end - first});
+        m_.parts.push_back({joint, joint, first, end - first, base,
+                            static_cast<std::uint32_t>(m_.vertices.size()) - base});
     }
 
     // Ellipsoid with semi-axes along x, y, z of the given frame (vectors carry
@@ -92,6 +93,14 @@ public:
             const Vec3 ringv = e1 * (flat * std::cos(th)) + e2 * std::sin(th);
             return o + u * (rad * std::sin(phi)) + ringv * (rad * std::cos(phi));
         });
+    }
+
+    // The part just built selects `j` when clicked.
+    void picks(J j) {
+        MeshPart& p = m_.parts.back();
+        p.pick = j;
+        for (std::uint32_t v = p.first_vertex; v < p.first_vertex + p.vertex_count; ++v)
+            m_.vertices[v].pick = static_cast<int>(j);
     }
 
 private:
@@ -154,6 +163,7 @@ Mesh build_mannequin_mesh(const Skeleton& s, const BodyParams& b) {
         const double rUpper = 0.17 * upper * armK, rElbow = 0.12 * upper * armK;
         const double rFore = 0.15 * fore * armK, rWrist = 0.10 * fore * armK;
         B.sphere(clav, sh, rUpper * 1.12);
+        B.picks(shoulder);
         B.capsule(shoulder, sh + (el - sh) * 0.12, el - (el - sh) * 0.08, rUpper, rElbow);
         B.sphere(elbow, el, rElbow * 1.05);
         B.capsule(elbow, el + (wr - el) * 0.08, wr - (wr - el) * 0.06, rFore, rWrist);

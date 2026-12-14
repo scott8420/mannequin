@@ -20,6 +20,9 @@ void App::on_startup() {
     add_action("about", sigc::mem_fun(*this, &App::show_about));
     add_action("quit", [this] { quit(); });
     set_accel_for_action("app.quit", "<Control>q");
+    set_accels_for_action("win.undo", {"<Control>z"});
+    set_accels_for_action("win.redo", {"<Control><Shift>z", "<Control>y"});
+    set_accels_for_action("win.mirror", {"<Control>m"});
 }
 
 void App::on_activate() {

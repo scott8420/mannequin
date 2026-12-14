@@ -60,6 +60,20 @@ void Camera::set_focal(double mm, bool keep) {
     focal_mm = mm;
 }
 
+Vec3 Camera::project(double aspect, const Vec3& p) const {
+    const Mat4 vp = projection(aspect) * view();
+    const float* a = vp.m;
+    const double x = a[0] * p.x + a[4] * p.y + a[8] * p.z + a[12], y = a[1] * p.x + a[5] * p.y + a[9] * p.z + a[13],
+                 z = a[2] * p.x + a[6] * p.y + a[10] * p.z + a[14], w = a[3] * p.x + a[7] * p.y + a[11] * p.z + a[15];
+    return {x / w, y / w, z / w};
+}
+
+Ray Camera::ray(double aspect, double nx, double ny) const {
+    const double t = std::tan(vertical_fov(focal_mm) / 2);
+    const Vec3 d = forward() + right() * (nx * t * aspect) + up() * (ny * t);
+    return {eye(), normalize(d)};
+}
+
 void Camera::frame(const Vec3& lo, const Vec3& hi, double aspect, double fill) {
     target = (lo + hi) * 0.5;
     const double h = std::max(hi.y - lo.y, 1e-3), w = std::max(std::max(hi.x - lo.x, hi.z - lo.z), 1e-3);

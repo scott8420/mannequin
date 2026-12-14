@@ -19,12 +19,15 @@ struct MeshVertex {
     Vec3 normal;
     int joint[2] = {0, 0};
     double weight[2] = {1, 0};
+    int pick = 0;  // the joint selected by clicking here (usually joint[0])
 };
 
 // One closed part (head, thigh, elbow ball...): a range of the index list.
 struct MeshPart {
-    J joint;
+    J joint;   // the joint it moves with
+    J pick;    // the joint a click on it selects: a shoulder ball rides on the clavicle but selects the shoulder
     std::uint32_t first_index, index_count;
+    std::uint32_t first_vertex, vertex_count;
 };
 
 struct Mesh {

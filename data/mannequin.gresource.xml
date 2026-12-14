@@ -8,5 +8,7 @@
     <file alias="shaders/body.frag">shaders/body.frag</file>
     <file alias="shaders/floor.vert">shaders/floor.vert</file>
     <file alias="shaders/floor.frag">shaders/floor.frag</file>
+    <file alias="shaders/overlay.vert">shaders/overlay.vert</file>
+    <file alias="shaders/overlay.frag">shaders/overlay.frag</file>
   </gresource>
 </gresources>

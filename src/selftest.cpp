@@ -2,6 +2,7 @@
 // Prints one line per failure and exits non-zero if anything failed.
 #include "core/Body.hpp"
 #include "core/Camera.hpp"
+#include "core/Edit.hpp"
 #include "core/Files.hpp"
 #include "core/Mesh.hpp"
 #include "core/IK.hpp"
@@ -539,6 +540,143 @@ static void check_camera() {
     }
 }
 
+// ── M3: picking, editing, undo, pose presets ────────────────────────────────
+static void check_picking() {
+    const BodyParams b = preset(Preset::AdultMale);
+    const Skeleton s = build_rest_skeleton(b);
+    const Mesh m = build_mannequin_mesh(s, b);
+    const Pose rest;
+    auto shoot = [&](const Placement& place, Vec3 figure_point) {
+        // From 3 m in front of the figure (its +z), straight at the point.
+        const Vec3 target = place.to_world(figure_point);
+        const Vec3 origin = place.to_world(figure_point + Vec3{0, 0, 3});
+        return pick(s, m, rest, place, Ray{origin, normalize(target - origin)});
+    };
+    const Landmarks& L = s.landmarks;
+    for (const Placement& place : {Placement{}, Placement{{1.5, 0, -2}, 130}}) {
+        CHECK(shoot(place, {0, L.chin + 0.5 * (L.crown - L.chin), 0}).joint == int(J::Head), "pick head");
+        CHECK(shoot(place, {0, s.rest_world(J::Chest).y + 0.03, 0}).joint == int(J::Chest), "pick chest");
+        CHECK(shoot(place, {s.rest_world(J::WristL).x, L.wrist - 0.4 * (L.wrist - L.fingertip), 0}).joint == int(J::WristL), "pick left hand");
+        CHECK(shoot(place, {s.rest_world(J::KneeR).x, 0.5 * (L.hip + L.knee), 0}).joint == int(J::HipR), "pick right thigh");
+        CHECK(shoot(place, {s.rest_world(J::ShoulderL).x, L.shoulder + 0.01, 0}).joint == int(J::ShoulderL), "shoulder ball selects the shoulder");
+        CHECK(shoot(place, {0.6, 1.0, 0}).joint == -1, "pick in empty space hit something");
+        const Hit h = shoot(place, {0, L.chin + 0.5 * (L.crown - L.chin), 0});
+        CHECK(near(place.to_figure(h.point).z, 0.42 * (L.crown - L.chin) + 0.03 * (L.crown - L.chin), 0.01), "pick point not on the face (%.3f)", place.to_figure(h.point).z);
+    }
+    // A posed figure: the bent forearm is where FK says.
+    Pose p;
+    p[J::ShoulderL] = from_angles({-90, 0, 0});
+    const WorldPose w = forward_kinematics(s, p);
+    const Vec3 mid = (w.pos(J::ElbowL) + w.pos(J::WristL)) * 0.5;
+    const Hit h = pick(s, m, p, Placement{}, Ray{mid + Vec3{0, 2, 0}, {0, -1, 0}});
+    CHECK(h.joint == int(J::ElbowL), "pick posed forearm (got %d)", h.joint);
+
+    // Camera rays go through the projected point.
+    Camera c; c.target = {0, 1, 0}; c.distance = 3; c.yaw_deg = 25; c.pitch_deg = 10; c.focal_mm = 35;
+    const Vec3 pt{0.3, 1.4, 0.1};
+    const Vec3 ndc = c.project(1.6, pt);
+    const Ray r = c.ray(1.6, ndc.x, ndc.y);
+    CHECK(length(cross(r.dir, normalize(pt - r.origin))) < 1e-6, "camera ray misses the projected point");
+}
+
+static void check_editing() {
+    const BodyParams b = preset(Preset::AdultFemale);
+    const Skeleton s = build_rest_skeleton(b);
+
+    // Rotating about a joint's own axis is a plain angle change, and limits hold.
+    Pose p;
+    WorldPose w = forward_kinematics(s, p);
+    rotate_joint(s, p, J::ElbowL, joint_axes(w, J::ElbowL)[0], deg2rad(-40));
+    CHECK(near3(to_angles(p[J::ElbowL]), {-40, 0, 0}, 1e-9), "elbow ring turn");
+    rotate_joint(s, p, J::ElbowL, joint_axes(forward_kinematics(s, p), J::ElbowL)[0], deg2rad(90));
+    CHECK(near3(to_angles(p[J::ElbowL]), {0, 0, 0}, 1e-9), "elbow ring turned past its limit");
+    rotate_joint(s, p, J::ElbowL, {0, 0, 1}, deg2rad(30));
+    CHECK(within_limits(s[J::ElbowL], p[J::ElbowL]), "off-axis turn broke the elbow hinge");
+    // The root turns freely.
+    rotate_joint(s, p, J::Pelvis, {0, 1, 0}, deg2rad(200));
+    CHECK(near(std::fabs(to_angles(p[J::Pelvis]).y), 160, 1e-6), "root turn");
+    // A turn in a rotated parent frame: chest turned, then the head nods about the world x axis.
+    Pose q;
+    q[J::Chest] = from_angles({0, 20, 0});
+    rotate_joint(s, q, J::Head, joint_axes(forward_kinematics(s, q), J::Head)[0], deg2rad(15));
+    CHECK(near3(to_angles(q[J::Head]), {15, 0, 0}, 1e-9), "nod in a turned frame");
+
+    w = forward_kinematics(s, q);
+    for (int i = 0; i < kJointCount; ++i) {
+        const auto ax = joint_axes(w, static_cast<J>(i));
+        CHECK(near(dot(ax[0], ax[1]), 0, 1e-12) && near(dot(ax[1], ax[2]), 0, 1e-12) && near(length(cross(ax[0], ax[1]) - ax[2]), 0, 1e-12),
+              "joint axes not a right-handed frame at %s", s.joints[i].name.data());
+    }
+
+    // Limbs and resets.
+    for (int i = 0; i < kJointCount; ++i) {
+        const auto limb = limb_of(static_cast<J>(i));
+        CHECK(std::find(limb.begin(), limb.end(), static_cast<J>(i)) != limb.end(), "limb_of(%s) leaves it out", s.joints[i].name.data());
+    }
+    CHECK(limb_of(J::ThumbR).size() == 5 && limb_of(J::KneeL).size() == 4 && limb_of(J::Neck).size() == 4, "limb sizes");
+    Pose r = pose_preset(s, build_mannequin_mesh(s, b), PosePreset::Running);
+    const auto arm = limb_of(J::ElbowL);
+    reset_joints(r, arm);
+    CHECK(same_rot(r[J::ShoulderL], Quat{}, 1e-12) && !same_rot(r[J::ShoulderR], Quat{}, 1e-3), "reset limb");
+    reset_all(r);
+    CHECK(same_rot(r[J::KneeR], Quat{}, 1e-12) && r.root_offset == Vec3{}, "reset all");
+}
+
+static void check_history() {
+    History<int> h(0);
+    CHECK(!h.can_undo() && !h.can_redo(), "fresh history");
+    h.commit(1);
+    h.commit(2, "slider");
+    h.commit(3, "slider");
+    h.commit(4, "slider");  // one step: 1 -> 4
+    CHECK(h.current() == 4, "history current");
+    CHECK(h.undo() && h.current() == 1, "merged run undoes in one step");
+    CHECK(h.redo() && h.current() == 4, "redo");
+    h.seal();
+    h.commit(5, "slider");
+    CHECK(h.undo() && h.current() == 4, "seal starts a new step");
+    h.commit(6);
+    CHECK(!h.can_redo(), "commit clears redo");
+    CHECK(h.undo() && h.undo() && h.undo() && h.current() == 0 && !h.undo(), "undo to the start");
+}
+
+static void check_pose_presets() {
+    for (Preset bp : {Preset::AdultMale, Preset::Child6, Preset::HeroFemale, Preset::Elderly}) {
+        const BodyParams b = preset(bp);
+        const Skeleton s = build_rest_skeleton(b);
+        const Mesh m = build_mannequin_mesh(s, b);
+        const std::string body(preset_name(bp));
+        for (PosePreset pp : kPosePresets) {
+            const Pose p = pose_preset(s, m, pp);
+            const std::string label = body + " / " + std::string(pose_preset_name(pp));
+            for (int i = 1; i < kJointCount; ++i)
+                CHECK(within_limits(s.joints[i], p.rotation[i], 1e-6), "%s: %s outside limits", label.c_str(), s.joints[i].name.data());
+            const WorldPose w = forward_kinematics(s, p);
+            const double lo = lowest_point(s, m, p);
+            const double S = s.landmarks.crown;
+            if (pp == PosePreset::Sitting) {
+                CHECK(near(std::min(w.pos(J::AnkleL).y, w.pos(J::AnkleR).y), s.rest_world(J::AnkleL).y, 1e-9), "%s: feet not on the floor", label.c_str());
+                CHECK(near(w.pos(J::HipL).y, s.landmarks.knee, 0.03 * S), "%s: seat not at knee height", label.c_str());
+                CHECK(w.pos(J::KneeL).z > w.pos(J::HipL).z + 0.5 * (s.landmarks.hip - s.landmarks.knee), "%s: thighs not forward", label.c_str());
+            } else {
+                CHECK(near(lo, 0, 1e-5), "%s: not on the floor (lowest %.4f)", label.c_str(), lo);
+            }
+            double top = -1;
+            for (int i = 0; i < kJointCount; ++i) top = std::max(top, w.position[i].y);
+            switch (pp) {
+            case PosePreset::Standing: CHECK(top > 0.85 * S, "%s: not standing tall", label.c_str()); break;
+            case PosePreset::Walking: CHECK(w.pos(J::AnkleL).z > w.pos(J::AnkleR).z + 0.05 * S, "%s: left foot not forward", label.c_str()); break;
+            case PosePreset::Lying: CHECK(top < 0.25 * S, "%s: not lying down (top %.2f)", label.c_str(), top);
+                CHECK(w.pos(J::Head).z < w.pos(J::Pelvis).z && near(w.pos(J::Head).y, w.pos(J::Pelvis).y, 0.15 * S), "%s: not on the back", label.c_str()); break;
+            case PosePreset::Kneeling: CHECK(w.pos(J::KneeL).y < 0.1 * S && w.pos(J::Head).y > 0.6 * S, "%s: not upright on the knees", label.c_str()); break;
+            case PosePreset::Crouching: CHECK(w.pos(J::Pelvis).y < 0.4 * S, "%s: not crouched", label.c_str()); break;
+            case PosePreset::Reaching: CHECK(w.pos(J::WristR).y > s.landmarks.crown, "%s: hand not above the head", label.c_str()); break;
+            default: break;
+            }
+        }
+    }
+}
+
 int main() {
     // Every preset: structure, symmetry, order, stature and head height exact.
     for (Preset p : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale, Preset::HeroFemale,
@@ -650,6 +788,12 @@ int main() {
             check_mesh(b, "extreme sliders");
         }
     check_camera();
+
+    // M3: picking, editing, undo, pose presets.
+    check_picking();
+    check_editing();
+    check_history();
+    check_pose_presets();
 
     std::printf("selftest: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
