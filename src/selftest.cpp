@@ -1,13 +1,18 @@
 // mannequin_selftest -- the core, checked with no display.
 // Prints one line per failure and exits non-zero if anything failed.
 #include "core/Body.hpp"
+#include "core/Camera.hpp"
 #include "core/Files.hpp"
+#include "core/Mesh.hpp"
 #include "core/IK.hpp"
 #include "core/Pose.hpp"
 #include "core/Scene.hpp"
 #include "core/Skeleton.hpp"
 
+#include <algorithm>
 #include <filesystem>
+#include <map>
+#include <utility>
 
 #include <cmath>
 #include <cstdio>
@@ -388,6 +393,152 @@ static void check_files() {
     std::filesystem::remove(path);
 }
 
+// ── M2: mesh and camera ─────────────────────────────────────────────────────
+static void check_mesh(const BodyParams& b, const char* label) {
+    const Skeleton s = build_rest_skeleton(b);
+    const Mesh m = build_mannequin_mesh(s, b);
+    const Landmarks& L = s.landmarks;
+    CHECK(!m.vertices.empty() && m.indices.size() % 3 == 0 && !m.parts.empty(), "%s: empty mesh", label);
+
+    double lo = 1e9, hi = -1e9, maxX = 0;
+    bool ok_idx = true, ok_w = true, ok_n = true;
+    for (std::uint32_t i : m.indices) ok_idx = ok_idx && i < m.vertices.size();
+    for (const MeshVertex& v : m.vertices) {
+        ok_w = ok_w && near(v.weight[0] + v.weight[1], 1.0, 1e-12) && v.joint[0] >= 0 && v.joint[0] < kJointCount &&
+               v.joint[1] >= 0 && v.joint[1] < kJointCount;
+        ok_n = ok_n && near(length(v.normal), 1.0, 1e-9);
+        lo = std::min(lo, v.position.y); hi = std::max(hi, v.position.y); maxX = std::max(maxX, std::fabs(v.position.x));
+    }
+    CHECK(ok_idx, "%s: index out of range", label);
+    CHECK(ok_w, "%s: bad joint weights", label);
+    CHECK(ok_n, "%s: normals not unit length", label);
+    CHECK(near(hi, L.crown, 1e-9), "%s: mesh top %.4f != stature %.4f", label, hi, L.crown);
+    CHECK(lo >= -1e-9 && lo < 0.002, "%s: mesh doesn't stand on the floor (lowest %.4f)", label, lo);
+    CHECK(maxX >= 0.5 * L.shoulder_width, "%s: shoulders not covered", label);
+
+    // Every part is closed (each edge used twice, once each way) and wound outward.
+    bool closed = true, outward = true;
+    for (const MeshPart& p : m.parts) {
+        std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
+        double vol = 0;
+        for (std::uint32_t i = p.first_index; i < p.first_index + p.index_count; i += 3) {
+            const std::uint32_t t[3] = {m.indices[i], m.indices[i + 1], m.indices[i + 2]};
+            for (int e = 0; e < 3; ++e) ++edges[{t[e], t[(e + 1) % 3]}];
+            vol += dot(m.vertices[t[0]].position, cross(m.vertices[t[1]].position, m.vertices[t[2]].position)) / 6;
+        }
+        for (const auto& [e, n] : edges) closed = closed && n == 1 && edges.count({e.second, e.first}) == 1;
+        outward = outward && vol > 0;
+    }
+    CHECK(closed, "%s: a part is not closed", label);
+    CHECK(outward, "%s: a part is wound inside out", label);
+
+    // Left and right are mirror images, vertex for vertex.
+    std::map<std::tuple<long, long, long>, int> seen;
+    auto key = [](Vec3 p) { return std::tuple<long, long, long>{std::lround(p.x * 1e6), std::lround(p.y * 1e6), std::lround(p.z * 1e6)}; };
+    for (const MeshVertex& v : m.vertices) ++seen[key(v.position)];
+    bool sym = true;
+    for (const MeshVertex& v : m.vertices) {
+        // Look in the neighbouring cells too, so rounding at a cell edge can't hide a match.
+        const auto [kx, ky, kz] = key({-v.position.x, v.position.y, v.position.z});
+        bool found = false;
+        for (long dx = -1; dx <= 1 && !found; ++dx)
+            for (long dy = -1; dy <= 1 && !found; ++dy)
+                for (long dz = -1; dz <= 1 && !found; ++dz) found = seen.count({kx + dx, ky + dy, kz + dz}) > 0;
+        sym = sym && found;
+    }
+    CHECK(sym, "%s: mesh not symmetric", label);
+
+    // The mitten ends near the fingertip landmark; the foot is about foot-length long.
+    double handLow = 1e9, footBack = 1e9, footFront = -1e9;
+    for (const MeshVertex& v : m.vertices) {
+        if (v.joint[0] == static_cast<int>(J::WristL)) handLow = std::min(handLow, v.position.y);
+        if (v.joint[0] == static_cast<int>(J::AnkleL) && v.position.y < L.ankle * 0.5) footBack = std::min(footBack, v.position.z);
+        if (v.joint[0] == static_cast<int>(J::ToeL)) footFront = std::max(footFront, v.position.z);
+    }
+    CHECK(near(handLow, L.fingertip, 0.012 * L.crown), "%s: mitten ends at %.3f, fingertip at %.3f", label, handLow, L.fingertip);
+    CHECK(near(footFront - footBack, L.foot_length, 0.12 * L.foot_length), "%s: foot %.3f long, expected %.3f", label, footFront - footBack, L.foot_length);
+
+    // Skinned at rest, nothing moves; posed, every vertex follows its joint rigidly.
+    Pose p;
+    p[J::ElbowL] = from_angles({-90, 0, 0});
+    p[J::Chest] = from_angles({15, 10, 0});
+    const WorldPose w = forward_kinematics(s, p);
+    const auto skin = skinning_matrices(s, w);
+    bool rigid = true;
+    for (const MeshVertex& v : m.vertices) {
+        const int j = v.joint[0];
+        const Vec3 posed = skin[j].transform_point(v.position);
+        const Vec3 expect = w.position[j] + w.rotation[j].rotate(v.position - s.rest_world(static_cast<J>(j)));
+        rigid = rigid && near3(posed, expect, 1e-5);
+    }
+    CHECK(rigid, "%s: skinned vertices don't follow their joints", label);
+}
+
+static Vec3 project(const Camera& c, double aspect, const Vec3& p) {
+    const Mat4 vp = c.projection(aspect) * c.view();
+    const float* a = vp.m;
+    const double x = a[0] * p.x + a[4] * p.y + a[8] * p.z + a[12], y = a[1] * p.x + a[5] * p.y + a[9] * p.z + a[13],
+                 z = a[2] * p.x + a[6] * p.y + a[10] * p.z + a[14], w = a[3] * p.x + a[7] * p.y + a[11] * p.z + a[15];
+    return {x / w, y / w, z / w};
+}
+
+static void check_camera() {
+    CHECK(near(rad2deg(vertical_fov(50)), 26.99, 0.01), "50 mm vertical fov %.2f", rad2deg(vertical_fov(50)));
+    CHECK(vertical_fov(24) > vertical_fov(50) && vertical_fov(50) > vertical_fov(135), "longer lens isn't narrower");
+
+    Camera c;
+    c.target = {0.2, 1.1, -0.3};
+    c.distance = 3.5; c.yaw_deg = 30; c.pitch_deg = 15;
+    CHECK(near(length(c.eye() - c.target), 3.5, 1e-9), "eye not at distance");
+    CHECK(near3(project(c, 1.5, c.target), {0, 0, project(c, 1.5, c.target).z}, 1e-5), "target not at the centre");
+    CHECK(near(dot(c.right(), c.up()), 0, 1e-12) && near(dot(c.right(), c.forward()), 0, 1e-12) && near(length(c.up()), 1, 1e-12),
+          "camera basis not orthonormal");
+    Camera front; front.target = {0, 1, 0};
+    CHECK(front.eye().z > 0.5 && near(front.eye().x, 0, 1e-12), "yaw 0 is not in front of the figure");
+    CHECK(project(front, 1, {0.3, 1, 0}).x > 0, "figure's left (+x) isn't on screen right when facing the camera");
+    CHECK(project(front, 1, {0, 1.3, 0}).y > 0, "up isn't up on screen");
+
+    // Roll: a Dutch tilt of 90 degrees turns the frame a quarter.
+    Camera r = c; r.roll_deg = 90;
+    CHECK(near(std::fabs(dot(r.right(), c.up())), 1, 1e-9), "roll 90 doesn't turn the frame a quarter");
+
+    // Dolly zoom keeps the subject's size, plain zoom doesn't.
+    const Vec3 top = c.target + c.up() * 0.5;
+    const double before = project(c, 1.5, top).y;
+    Camera dz = c; dz.set_focal(24, true);
+    CHECK(near(project(dz, 1.5, dz.target + dz.up() * 0.5).y, before, 1e-4), "dolly zoom changed the subject size");
+    Camera z = c; z.set_focal(100, false);
+    CHECK(project(z, 1.5, top).y > before * 1.5, "zooming in didn't enlarge the subject");
+    Camera clampc = c; clampc.set_focal(500);
+    CHECK(clampc.focal_mm == kMaxFocalMm, "focal length not clamped");
+
+    // Orbit and dolly limits.
+    Camera o = c; o.orbit(10, 200);
+    CHECK(o.pitch_deg == 89, "pitch not clamped");
+    o.dolly(1e-6);
+    CHECK(o.distance == 0.2, "dolly not clamped");
+    Camera pn = c; pn.pan(0.4, -0.2);
+    {
+        const Vec3 q = project(pn, 1.5, c.target + c.right() * 0.4 - c.up() * 0.2);
+        CHECK(near3(pn.eye() - pn.target, c.eye() - c.target, 1e-9) && near(q.x, 0, 1e-5) && near(q.y, 0, 1e-5),
+              "pan doesn't move eye and target together");
+    }
+
+    // Framing a standing figure keeps the whole box in view, at every lens.
+    for (double f : {18.0, 35.0, 50.0, 85.0, 200.0}) {
+        Camera fc; fc.focal_mm = f; fc.pitch_deg = 5;
+        const Vec3 lo{-0.25, 0, -0.15}, hi{0.25, 1.76, 0.15};
+        fc.frame(lo, hi, 16.0 / 9);
+        bool inside = true;
+        for (int k = 0; k < 8; ++k) {
+            const Vec3 corner{k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z};
+            const Vec3 q = project(fc, 16.0 / 9, corner);
+            inside = inside && std::fabs(q.x) <= 1 && std::fabs(q.y) <= 1;
+        }
+        CHECK(inside, "framing at %.0f mm leaves the figure out of frame", f);
+    }
+}
+
 int main() {
     // Every preset: structure, symmetry, order, stature and head height exact.
     for (Preset p : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale, Preset::HeroFemale,
@@ -488,6 +639,17 @@ int main() {
         check_mirror(s);
     }
     check_files();
+
+    // M2: mesh for every preset and at slider extremes; camera.
+    for (Preset pr : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale, Preset::HeroFemale,
+                      Preset::Elderly})
+        check_mesh(preset(pr), std::string(preset_name(pr)).c_str());
+    for (double mass : {0.0, 1.0})
+        for (double build : {0.0, 1.0}) {
+            BodyParams b; b.mass = mass; b.build = build; b.legs = 1.15; b.heads = 9.5; b.shoulders = 1.3; b.hips = 0.8;
+            check_mesh(b, "extreme sliders");
+        }
+    check_camera();
 
     std::printf("selftest: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

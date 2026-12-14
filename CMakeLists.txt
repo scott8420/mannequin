@@ -20,6 +20,8 @@ add_library(mannequin_core STATIC
     src/core/IK.cpp
     src/core/Scene.cpp
     src/core/Files.cpp
+    src/core/Mesh.cpp
+    src/core/Camera.cpp
 )
 target_include_directories(mannequin_core PUBLIC include)
 target_link_libraries(mannequin_core PRIVATE nlohmann_json::nlohmann_json)
@@ -49,8 +51,10 @@ if(GTKMM_FOUND AND ADW_FOUND AND EPOXY_FOUND AND GLIB_COMPILE_RESOURCES)
                 ${CMAKE_CURRENT_SOURCE_DIR}/data/mannequin.gresource.xml
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/data/mannequin.gresource.xml
                 ${CMAKE_CURRENT_SOURCE_DIR}/data/io.github.scott8420.Mannequin.svg
-                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lines.vert
-                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lines.frag
+                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/body.vert
+                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/body.frag
+                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/floor.vert
+                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/floor.frag
         VERBATIM)
     enable_language(C)
 

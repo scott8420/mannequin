@@ -7,10 +7,21 @@ reference image — for figure drawing, comics, storyboards and layout.
 Think of the wooden artist's mannequin on your desk, with a movable camera, a
 real lens for foreshortening, and storyboard shot presets.
 
-**Status: early development.** The core rig is done and tested headless:
-generated proportions, posing with joint limits, two-bone IK, mirroring and the
-file formats. The app still shows only the rest skeleton; the body mesh,
-posing UI, camera presets, lights and export are on the way.
+**Status: early development.** The app shows the generated wooden mannequin
+with live body sliders and presets, one light, and an orbit camera with a real
+lens. The core rig (posing with joint limits, two-bone IK, mirroring, files)
+is done and tested headless; the posing UI, camera presets, more lights,
+styles and export are on the way.
+
+## Camera controls
+
+| Action | Mouse | Touchpad / keys |
+|---|---|---|
+| Orbit | middle drag, or Alt + left drag | two-finger scroll, arrow keys |
+| Pan | Shift + middle drag | Shift + scroll, Shift + arrows |
+| Dolly | wheel, or Ctrl + middle drag | pinch, Ctrl + scroll, + / - |
+| Lens | Ctrl + wheel, or the lens menu | [ and ] (Shift: dolly zoom) |
+| Frame the figure | the frame button | Home or F |
 
 ## Planned for 1.0
 
@@ -62,10 +73,10 @@ desktop driver provides.
 ## Layout
 
 ```
-include/core, src/core   proportions, skeleton, pose, IK, scene, files -- no GTK
+include/core, src/core   proportions, skeleton, pose, IK, mesh, camera, scene, files -- no GTK
 src/selftest.cpp         checks the core headless
 include/ui, src/ui       the GTK app: window, sidebar, GL viewport
-shaders/                 GLSL ES, compiled into the binary
+shaders/                 GLSL ES (skinned body, floor), compiled into the binary
 data/                    icon, .desktop, resource list
 ```
 
