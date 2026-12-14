@@ -15,7 +15,8 @@ way.
 
 - **Bodies generated in code** from stature and "heads tall" (about 7.5 for an
   adult, 4 to 6 for children), with sliders for age, build, mass, and leg, arm
-  and neck length. Presets for adult male, adult female, child, teen, heroic
+  and neck length. Presets for adult male, adult female, child, teen, comic hero
+  (male and female)
   and elderly.
 - **Posing** with anatomical joint limits, rotation rings, and drag-a-hand or
   drag-a-foot IK. Mirror, undo, and pose presets.

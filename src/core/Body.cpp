@@ -47,7 +47,12 @@ BodyParams preset(Preset p) {
     case Preset::AdultFemale: b.stature_cm = 163; b.heads = 7.5;  b.age = 30; b.build = 0.0; b.mass = 0.35; break;
     case Preset::Child6:      b.age = 6;  b.stature_cm = stature_for_age(6);  b.heads = heads_for_age(6);  b.build = 0.5; b.mass = 0.35; break;
     case Preset::Teen14:      b.age = 14; b.stature_cm = stature_for_age(14); b.heads = heads_for_age(14); b.build = 0.5; b.mass = 0.3; break;
-    case Preset::Heroic:      b.stature_cm = 188; b.heads = 8.5;  b.age = 30; b.build = 1.0; b.mass = 0.6; b.legs = 1.04; break;
+    // Comic proportions: 9 heads, legs about half the height or more,
+    // shoulders 3 heads wide on the man, about 2 on the woman with hips to match.
+    case Preset::HeroMale:    b.stature_cm = 190; b.heads = 9.0; b.age = 30; b.build = 1.0; b.mass = 0.6;
+                              b.legs = 1.05; b.shoulders = 1.22; b.hips = 0.92; break;
+    case Preset::HeroFemale:  b.stature_cm = 178; b.heads = 9.0; b.age = 28; b.build = 0.0; b.mass = 0.4;
+                              b.legs = 1.07; b.shoulders = 1.0; b.hips = 1.0; break;
     case Preset::Elderly:     b.age = 80; b.stature_cm = 166; b.heads = heads_for_age(80); b.build = 0.5; b.mass = 0.5; break;
     }
     return b;
@@ -59,7 +64,8 @@ std::string_view preset_name(Preset p) {
     case Preset::AdultFemale: return "Adult female";
     case Preset::Child6:      return "Child (6)";
     case Preset::Teen14:      return "Teen (14)";
-    case Preset::Heroic:      return "Heroic";
+    case Preset::HeroMale:    return "Comic hero (male)";
+    case Preset::HeroFemale:  return "Comic hero (female)";
     case Preset::Elderly:     return "Elderly";
     }
     return {};

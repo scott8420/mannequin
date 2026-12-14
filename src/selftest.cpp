@@ -66,7 +66,7 @@ static void check_order(const Skeleton& s, const char* label) {
 
 int main() {
     // Every preset: structure, symmetry, order, stature and head height exact.
-    for (Preset p : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::Heroic,
+    for (Preset p : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale, Preset::HeroFemale,
                      Preset::Elderly}) {
         const BodyParams b = preset(p);
         const Skeleton s = build_rest_skeleton(b);
@@ -91,6 +91,23 @@ int main() {
         CHECK(near(m.shoulder_width / H, 2.0, 0.35), "adult male: shoulders %.2f heads wide", m.shoulder_width / H);
         CHECK(near(m.foot_length / H, 1.0, 0.25), "adult: foot %.2f heads long", m.foot_length / H);
         CHECK(near((m.elbow) / S, 0.63, 0.02), "adult: elbow at %.3f S (about the waist)", m.elbow / S);
+    }
+
+    // Comic heroes: 9 heads, the man's shoulders about 3 heads wide, legs
+    // at least half the height, fingertips still at mid-thigh.
+    for (Preset p : {Preset::HeroMale, Preset::HeroFemale}) {
+        const BodyParams b = preset(p);
+        const Skeleton s = build_rest_skeleton(b);
+        const double S = b.stature_cm / 100.0, H = S / b.heads;
+        const Landmarks& m = s.landmarks;
+        const char* n = p == Preset::HeroMale ? "hero male" : "hero female";
+        CHECK(near(b.heads, 9.0, 1e-9), "%s: not 9 heads", n);
+        CHECK(m.hip / S >= 0.5, "%s: legs shorter than half (%.3f)", n, m.hip / S);
+        CHECK(m.fingertip > m.knee && m.fingertip < m.hip, "%s: fingertips not at mid-thigh", n);
+        if (p == Preset::HeroMale)
+            CHECK(near(m.shoulder_width / H, 3.0, 0.2), "hero male: shoulders %.2f heads wide", m.shoulder_width / H);
+        else
+            CHECK(near(m.shoulder_width / H, 2.2, 0.3), "hero female: shoulders %.2f heads wide", m.shoulder_width / H);
     }
 
     // Build: feminine is narrower at the shoulders, wider at the hips.

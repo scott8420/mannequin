@@ -62,8 +62,8 @@ Skeleton build_rest_skeleton(const BodyParams& b) {
     const double ankleY    = leg(kAnkle);
 
     // build: 0 feminine .. 1 masculine.
-    const double shoulderHalf = 0.5 * kShoulderW * scale * (0.90 + 0.12 * b.build);
-    const double hipHalf      = 0.5 * kHipJointW * scale * (1.12 - 0.14 * b.build);
+    const double shoulderHalf = 0.5 * kShoulderW * scale * (0.90 + 0.12 * b.build) * b.shoulders;
+    const double hipHalf      = 0.5 * kHipJointW * scale * (1.12 - 0.14 * b.build) * b.hips;
     const double clavHalf     = 0.02 * scale;
 
     const double armS  = scale * b.arms;

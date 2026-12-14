@@ -14,9 +14,13 @@ struct BodyParams {
     double legs       = 1.0;    // leg length multiplier, around the age default
     double arms       = 1.0;    // arm length multiplier
     double neck       = 1.0;    // neck length multiplier
+    double shoulders  = 1.0;    // shoulder width multiplier (comic heroes: about 1.2)
+    double hips       = 1.0;    // hip width multiplier
 };
 
-enum class Preset { AdultMale, AdultFemale, Child6, Teen14, Heroic, Elderly };
+// HeroMale / HeroFemale are the comic-book standard, not realism: 9 heads,
+// a hero's shoulders 3 heads wide over narrow hips, long legs.
+enum class Preset { AdultMale, AdultFemale, Child6, Teen14, HeroMale, HeroFemale, Elderly };
 
 BodyParams preset(Preset p);
 std::string_view preset_name(Preset p);

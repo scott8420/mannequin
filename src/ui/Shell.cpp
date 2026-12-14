@@ -9,7 +9,7 @@
 namespace mannequin {
 namespace {
 constexpr Preset kPresets[] = {Preset::AdultMale, Preset::AdultFemale, Preset::Child6,
-                               Preset::Teen14,    Preset::Heroic,      Preset::Elderly};
+                               Preset::Teen14,    Preset::HeroMale,    Preset::HeroFemale, Preset::Elderly};
 }
 
 Shell::Shell() {
