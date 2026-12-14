@@ -7,9 +7,10 @@ reference image — for figure drawing, comics, storyboards and layout.
 Think of the wooden artist's mannequin on your desk, with a movable camera, a
 real lens for foreshortening, and storyboard shot presets.
 
-**Status: early development.** The scaffold builds and shows the generated
-skeleton; posing, the body mesh, camera presets, lights and export are on the
-way.
+**Status: early development.** The core rig is done and tested headless:
+generated proportions, posing with joint limits, two-bone IK, mirroring and the
+file formats. The app still shows only the rest skeleton; the body mesh,
+posing UI, camera presets, lights and export are on the way.
 
 ## Planned for 1.0
 
@@ -36,13 +37,14 @@ Everything draws in real time. Mannequin is a drawing aid, not a renderer.
 
 ## Build
 
-Needs CMake 3.20+, a C++23 compiler, gtkmm 4.10+, libadwaita 1.5+ and epoxy.
+Needs CMake 3.20+, a C++23 compiler, gtkmm 4.10+, libadwaita 1.5+, epoxy and
+nlohmann-json 3.9+ (header-only).
 
 | Distro | Packages |
 |---|---|
-| Fedora | `sudo dnf install cmake gcc-c++ gtkmm4.0-devel libadwaita-devel libepoxy-devel` |
-| Debian / Ubuntu | `sudo apt install cmake g++ libgtkmm-4.0-dev libadwaita-1-dev libepoxy-dev` |
-| Arch | `sudo pacman -S cmake gcc gtkmm-4.0 libadwaita libepoxy` |
+| Fedora | `sudo dnf install cmake gcc-c++ gtkmm4.0-devel libadwaita-devel libepoxy-devel json-devel` |
+| Debian / Ubuntu | `sudo apt install cmake g++ libgtkmm-4.0-dev libadwaita-1-dev libepoxy-dev nlohmann-json3-dev` |
+| Arch | `sudo pacman -S cmake gcc gtkmm-4.0 libadwaita libepoxy nlohmann-json` |
 
 ```sh
 git clone https://github.com/scott8420/mannequin
@@ -60,7 +62,7 @@ desktop driver provides.
 ## Layout
 
 ```
-include/core, src/core   proportions, skeleton (later pose, IK, files) -- no GTK
+include/core, src/core   proportions, skeleton, pose, IK, scene, files -- no GTK
 src/selftest.cpp         checks the core headless
 include/ui, src/ui       the GTK app: window, sidebar, GL viewport
 shaders/                 GLSL ES, compiled into the binary

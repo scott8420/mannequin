@@ -23,9 +23,10 @@ enum class J : int {
 };
 constexpr int kJointCount = static_cast<int>(J::Count);
 
-// Per-axis limits in degrees, rotation about the joint's local x (flex/extend),
-// y (twist) and z (side bend / abduction). min == max == 0 locks an axis.
-// Exact Euler order and clamping arrive with the Pose in M1.
+// Per-axis limits in degrees: swing about the joint's local x (flex/extend),
+// twist about y (along a hanging limb or the spine) and swing about z (side
+// bend / abduction). min == max == 0 locks an axis. How a rotation is split
+// into these three numbers is in Pose.hpp (swing-twist, not Euler).
 struct Limits {
     Vec3 min, max;
 };

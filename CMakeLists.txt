@@ -8,14 +8,21 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
 
-# ── mannequin_core -- proportions, skeleton, (M1) pose, IK, files. NO GTK. ──
+# ── mannequin_core -- proportions, skeleton, pose, IK, scene, files. NO GTK. ──
 # The seam is enforced by the build graph: a gtkmm include under core/ fails
 # to compile, so the core stays headless-testable.
+find_package(nlohmann_json 3.9 REQUIRED)   # header-only; used by the file formats
+
 add_library(mannequin_core STATIC
     src/core/Body.cpp
     src/core/Skeleton.cpp
+    src/core/Pose.cpp
+    src/core/IK.cpp
+    src/core/Scene.cpp
+    src/core/Files.cpp
 )
 target_include_directories(mannequin_core PUBLIC include)
+target_link_libraries(mannequin_core PRIVATE nlohmann_json::nlohmann_json)
 target_compile_options(mannequin_core PRIVATE -Wall -Wextra)
 
 add_executable(mannequin_selftest src/selftest.cpp)

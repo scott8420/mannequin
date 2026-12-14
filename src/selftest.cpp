@@ -1,12 +1,19 @@
 // mannequin_selftest -- the core, checked with no display.
 // Prints one line per failure and exits non-zero if anything failed.
 #include "core/Body.hpp"
+#include "core/Files.hpp"
+#include "core/IK.hpp"
+#include "core/Pose.hpp"
+#include "core/Scene.hpp"
 #include "core/Skeleton.hpp"
+
+#include <filesystem>
 
 #include <cmath>
 #include <cstdio>
 #include <set>
 #include <string>
+#include <vector>
 
 using namespace mannequin;
 
@@ -62,6 +69,323 @@ static void check_order(const Skeleton& s, const char* label) {
     CHECK(m.shoulder > m.elbow && m.elbow > m.wrist && m.wrist > m.fingertip && m.fingertip > 0,
           "%s: arm landmarks out of order", label);
     CHECK(s.rest_world(J::Head).y > m.chin && s.rest_world(J::Head).y < m.crown, "%s: head pivot not in the head", label);
+}
+
+static bool near3(const Vec3& a, const Vec3& b, double tol) { return length(a - b) <= tol; }
+static bool same_rot(const Quat& a, const Quat& b, double tol_rad) { return angle_between(a, b) <= tol_rad; }
+
+// A deterministic spread of test values (no <random>, so runs are identical).
+static double wave(int i, int k) { return std::sin(1.7 * i + 2.3 * k + 0.5 * i * k); }
+
+// ── M1: pose, FK, limits ────────────────────────────────────────────────────
+static void check_fk(const Skeleton& s, const char* label) {
+    const Pose rest;
+    const WorldPose w = forward_kinematics(s, rest);
+    const auto skin = skinning_matrices(s, w);
+    for (int i = 0; i < kJointCount; ++i) {
+        CHECK(near3(w.position[i], s.rest_world(static_cast<J>(i)), 1e-12), "%s: rest FK moved %s", label, s.joints[i].name.data());
+        const Vec3 probe = s.rest_world(static_cast<J>(i)) + Vec3{0.1, 0.2, 0.3};
+        CHECK(near3(skin[i].transform_point(probe), probe, 1e-5), "%s: rest skin matrix of %s not identity", label, s.joints[i].name.data());
+    }
+    // The rest limbs are straight (two-bone IK relies on it).
+    for (Limb l : {Limb::ArmL, Limb::ArmR, Limb::LegL, Limb::LegR}) {
+        const LimbJoints lj = limb_joints(l);
+        CHECK(length(cross(s[lj.mid].offset, s[lj.end].offset)) < 1e-12, "%s: rest limb %s not straight", label, s[lj.root].name.data());
+    }
+
+    // A posed figure: each skin matrix carries points along its bone.
+    Pose p;
+    p[J::ShoulderL] = from_angles({-70, 20, 30});
+    p[J::ElbowL] = from_angles({-80, 0, 0});
+    p[J::HipR] = from_angles({-40, 10, -10});
+    p[J::KneeR] = from_angles({60, 0, 0});
+    p[J::Chest] = from_angles({10, 15, -5});
+    p.root_offset = {0.1, -0.05, 0.2};
+    const WorldPose pw = forward_kinematics(s, p);
+    const auto ps = skinning_matrices(s, pw);
+    for (int i = 1; i < kJointCount; ++i) {
+        const int par = s.joints[i].parent;
+        const Vec3 mid_rest = (s.rest_world(static_cast<J>(i)) + s.rest_world(static_cast<J>(par))) * 0.5;
+        const Vec3 mid_posed = (pw.position[i] + pw.position[par]) * 0.5;
+        CHECK(near3(ps[par].transform_point(mid_rest), mid_posed, 1e-5), "%s: skin of %s misplaces its bone", label, s.joints[par].name.data());
+        CHECK(near(length(pw.position[i] - pw.position[par]), length(s.joints[i].offset), 1e-12), "%s: bone to %s changed length", label, s.joints[i].name.data());
+    }
+    CHECK(near3(pw.pos(J::Pelvis), s.rest_world(J::Pelvis) + p.root_offset, 1e-12), "%s: root offset not applied", label);
+}
+
+static void check_angles_and_limits(const Skeleton& s) {
+    // Angles round-trip exactly inside the limits.
+    for (int i = 1; i < kJointCount; ++i) {
+        const Joint& j = s.joints[i];
+        for (int k = 0; k < 6; ++k) {
+            const double tx = 0.5 + 0.5 * wave(i, k), ty = 0.5 + 0.5 * wave(i, k + 7), tz = 0.5 + 0.5 * wave(i, k + 13);
+            Vec3 a{j.limits.min.x + tx * (j.limits.max.x - j.limits.min.x), j.limits.min.y + ty * (j.limits.max.y - j.limits.min.y),
+                   j.limits.min.z + tz * (j.limits.max.z - j.limits.min.z)};
+            const double sw = std::hypot(a.x, a.z);
+            if (sw > 170) { a.x *= 170 / sw; a.z *= 170 / sw; }
+            const Vec3 b = to_angles(from_angles(a));
+            CHECK(near3(a, b, 1e-7), "angles round trip at %s (%.1f %.1f %.1f) -> (%.1f %.1f %.1f)", j.name.data(), a.x, a.y, a.z, b.x, b.y, b.z);
+            CHECK(within_limits(j, from_angles(a), 1e-6), "in-range angles rejected at %s", j.name.data());
+        }
+        // Any rotation at all clamps to something legal, and legal rotations are left alone.
+        for (int k = 0; k < 12; ++k) {
+            const Quat q = Quat{wave(i, k), wave(i, k + 3), wave(i, k + 5), wave(i, k + 9)}.normalized();
+            const Quat c = clamp_to_limits(j, q);
+            CHECK(within_limits(j, c, 1e-6), "clamp left %s outside its limits", j.name.data());
+            CHECK(same_rot(clamp_to_limits(j, c), c, 1e-9), "clamp not idempotent at %s", j.name.data());
+        }
+    }
+    CHECK(near3(to_angles(Quat::axis_angle({1, 0, 0}, deg2rad(-90))), {-90, 0, 0}, 1e-9), "pure x bend reads as x");
+    CHECK(near3(to_angles(Quat::axis_angle({0, 1, 0}, deg2rad(40))), {0, 40, 0}, 1e-9), "pure twist reads as y");
+    CHECK(near3(to_angles(Quat::axis_angle({0, 0, 1}, deg2rad(150))), {0, 0, 150}, 1e-9), "big z swing reads as z");
+}
+
+// One joint bent by `deg` about one axis (after the limits), where does `probe` end up?
+static WorldPose bent(const Skeleton& s, J j, Vec3 deg) {
+    Pose p;
+    p[j] = clamp_to_limits(s[j], from_angles(deg));
+    return forward_kinematics(s, p);
+}
+
+static void check_signs(const Skeleton& s) {
+    const WorldPose rest = forward_kinematics(s, Pose{});
+    auto rp = [&](J j) { return rest.pos(j); };
+
+    // Elbow: flexes forward, can't bend backwards.
+    { const WorldPose w = bent(s, J::ElbowL, {-90, 0, 0});
+      CHECK(w.pos(J::WristL).z > rp(J::ElbowL).z + 0.1, "elbow.L flexion doesn't bring the forearm forward"); }
+    { const WorldPose w = bent(s, J::ElbowR, {-90, 0, 0});
+      CHECK(w.pos(J::WristR).z > rp(J::ElbowR).z + 0.1, "elbow.R flexion doesn't bring the forearm forward"); }
+    for (J e : {J::ElbowL, J::ElbowR}) {
+        const Quat c = clamp_to_limits(s[e], from_angles({40, 0, 0}));
+        CHECK(same_rot(c, Quat{}, 1e-9), "%s bends backwards", s[e].name.data());
+        CHECK(same_rot(clamp_to_limits(s[e], from_angles({-60, 30, 20})), from_angles({-60, 0, 0}), 1e-9), "%s hinge lets other axes through", s[e].name.data());
+    }
+    // Knee: only bends back.
+    for (J k : {J::KneeL, J::KneeR}) {
+        const J a = k == J::KneeL ? J::AnkleL : J::AnkleR;
+        CHECK(bent(s, k, {90, 0, 0}).pos(a).z < rp(k).z - 0.1, "%s doesn't bend back", s[k].name.data());
+        CHECK(same_rot(clamp_to_limits(s[k], from_angles({-40, 0, 0})), Quat{}, 1e-9), "%s bends forward", s[k].name.data());
+    }
+    // Hip and shoulder flexion swing the limb forward; abduction swings it out.
+    CHECK(bent(s, J::HipL, {-90, 0, 0}).pos(J::KneeL).z > 0.3, "hip.L flexion not forward");
+    CHECK(bent(s, J::HipR, {-90, 0, 0}).pos(J::KneeR).z > 0.3, "hip.R flexion not forward");
+    CHECK(bent(s, J::ShoulderL, {-90, 0, 0}).pos(J::ElbowL).z > 0.2, "shoulder.L flexion not forward");
+    CHECK(bent(s, J::ShoulderL, {0, 0, 90}).pos(J::ElbowL).x > rp(J::ShoulderL).x + 0.2, "shoulder.L abduction not outward");
+    CHECK(bent(s, J::ShoulderR, {0, 0, -90}).pos(J::ElbowR).x < rp(J::ShoulderR).x - 0.2, "shoulder.R abduction not outward");
+    CHECK(bent(s, J::HipL, {0, 0, 40}).pos(J::KneeL).x > rp(J::HipL).x + 0.1, "hip.L abduction not outward");
+    CHECK(bent(s, J::HipR, {0, 0, -40}).pos(J::KneeR).x < rp(J::HipR).x - 0.1, "hip.R abduction not outward");
+    CHECK(bent(s, J::ShoulderL, {0, 0, 180}).pos(J::ElbowL).y > rp(J::ShoulderL).y + 0.2, "shoulder.L can't raise the arm overhead");
+    // Hip flexion goes further than extension; adduction less than abduction.
+    CHECK(bent(s, J::HipL, {60, 0, 0}).pos(J::KneeL).z > -0.25, "hip.L extends too far back");
+    // Spine, neck and head: positive x tips forward.
+    CHECK(bent(s, J::Abdomen, {30, 0, 0}).pos(J::Head).z > 0.1, "abdomen positive x doesn't lean forward");
+    CHECK(bent(s, J::Neck, {40, 0, 0}).pos(J::Head).z > 0.02, "neck positive x doesn't nod forward");
+    // Ankle: plantarflexion (toes down) 45, dorsiflexion (toes up) 40, enough for a squat with heels down.
+    { const WorldPose w = bent(s, J::AnkleL, {40, 0, 0});
+      CHECK(w.pos(J::ToeL).y < rp(J::ToeL).y - 0.02, "ankle positive x doesn't point the foot"); }
+    CHECK(near(to_angles(clamp_to_limits(s[J::AnkleL], from_angles({-60, 0, 0}))).x, -40, 1e-9), "ankle dorsiflexion not limited to 40");
+    CHECK(near(to_angles(clamp_to_limits(s[J::AnkleL], from_angles({80, 0, 0}))).x, 45, 1e-9), "ankle plantarflexion not limited to 45");
+    // Toes: up (negative x) 60, down 40.
+    CHECK(near(to_angles(clamp_to_limits(s[J::ToeL], from_angles({-90, 0, 0}))).x, -60, 1e-9), "toe extension not limited to 60");
+    // Wrist (palm in): flexion is toward the palm, about z; up to 80.
+    {
+        const Vec3 tip_rest{rp(J::WristL).x, s.landmarks.fingertip, 0};
+        Pose p; p[J::WristL] = clamp_to_limits(s[J::WristL], from_angles({0, 0, -70}));
+        const WorldPose w = forward_kinematics(s, p);
+        const Vec3 tip = skinning_matrices(s, w)[static_cast<int>(J::WristL)].transform_point(tip_rest);
+        CHECK(tip.x < rp(J::WristL).x - 0.05, "wrist.L flexion doesn't turn the hand toward the palm");
+        CHECK(near(to_angles(clamp_to_limits(s[J::WristL], from_angles({50, 0, 0}))).x, 30, 1e-9), "wrist deviation not limited");
+    }
+    // Clavicle: positive z shrugs the shoulder up.
+    CHECK(bent(s, J::ClavicleL, {0, 0, 20}).pos(J::ShoulderL).y > rp(J::ShoulderL).y + 0.02, "clavicle.L shrug not up");
+}
+
+static void check_mirror(const Skeleton& s) {
+    for (int i = 0; i < kJointCount; ++i) {
+        const int m = mirror_joint(s, i);
+        CHECK(mirror_joint(s, m) == i, "mirror_joint not an involution at %s", s.joints[i].name.data());
+        const Vec3 a = s.rest_world(static_cast<J>(i)), b = s.rest_world(static_cast<J>(m));
+        CHECK(near3(a, {-b.x, b.y, b.z}, 1e-9), "mirror_joint pairs %s with a non-mirror", s.joints[i].name.data());
+    }
+    Pose p;
+    for (int i = 0; i < kJointCount; ++i)
+        p.rotation[i] = clamp_to_limits(s.joints[i], Quat{1 + wave(i, 1), 0.6 * wave(i, 2), 0.6 * wave(i, 3), 0.6 * wave(i, 4)}.normalized());
+    p.rotation[0] = from_angles({5, 20, -3});
+    p.root_offset = {0.12, -0.1, 0.3};
+
+    const Pose m = mirrored(s, p);
+    const Pose mm = mirrored(s, m);
+    bool same = near3(mm.root_offset, p.root_offset, 1e-12);
+    for (int i = 0; i < kJointCount; ++i) same = same && same_rot(mm.rotation[i], p.rotation[i], 1e-12);
+    CHECK(same, "mirroring twice isn't the identity");
+
+    const WorldPose w = forward_kinematics(s, p), wm = forward_kinematics(s, m);
+    for (int i = 0; i < kJointCount; ++i) {
+        const Vec3 a = w.position[i], b = wm.position[mirror_joint(s, i)];
+        CHECK(near3(a, {-b.x, b.y, b.z}, 1e-9), "mirrored pose: %s not reflected", s.joints[i].name.data());
+    }
+    // The mirrored pose of a legal pose is legal (limits are mirror images).
+    for (int i = 1; i < kJointCount; ++i)
+        CHECK(within_limits(s.joints[i], m.rotation[i], 1e-6), "mirrored %s breaks its limits", s.joints[i].name.data());
+
+    for (Side side : {Side::Left, Side::Right}) {
+        Pose c = p;
+        c.rotation[0] = Quat{};            // a straight pelvis and spine, so the result is symmetric
+        for (J j : {J::Abdomen, J::Chest, J::Neck, J::Head}) c[j] = Quat{};
+        c.root_offset = {};
+        copy_side(s, c, side);
+        const WorldPose wc = forward_kinematics(s, c);
+        for (int i = 0; i < kJointCount; ++i) {
+            const Vec3 a = wc.position[i], b = wc.position[mirror_joint(s, i)];
+            CHECK(near3(a, {-b.x, b.y, b.z}, 1e-9), "copy side: %s not symmetric", s.joints[i].name.data());
+        }
+        const J kept = side == Side::Left ? J::ElbowL : J::ElbowR;
+        CHECK(same_rot(c[kept], p[kept], 1e-12), "copy side changed the source side");
+    }
+}
+
+static void check_ik(const Skeleton& s, const char* label) {
+    for (Limb l : {Limb::ArmL, Limb::ArmR, Limb::LegL, Limb::LegR}) {
+        const LimbJoints lj = limb_joints(l);
+        const bool arm = l == Limb::ArmL || l == Limb::ArmR;
+        const double reach = length(s[lj.mid].offset) + length(s[lj.end].offset);
+        const double sx = (l == Limb::ArmL || l == Limb::LegL) ? 1 : -1;
+
+        // Reachable targets: forward, sideways, low, across.
+        const std::vector<Vec3> dirs = arm ? std::vector<Vec3>{{0.2 * sx, -0.4, 0.8}, {0.8 * sx, -0.3, 0.3}, {0.1 * sx, -0.95, 0.2}, {0.3 * sx, 0.2, 0.9}}
+                                           : std::vector<Vec3>{{0, -0.9, 0.4}, {0.3 * sx, -0.9, 0.1}, {0.05 * sx, -0.6, 0.7}, {0.0, -0.98, -0.15}};
+        for (std::size_t k = 0; k < dirs.size(); ++k)
+            for (double frac : {0.55, 0.8, 0.97}) {
+                Pose p;
+                const WorldPose w0 = forward_kinematics(s, p);
+                const Vec3 a = w0.pos(lj.root);
+                const Vec3 target = a + normalize(dirs[k]) * (frac * reach);
+                const Vec3 pole = default_pole(s, w0, l);
+                const Quat end_before = w0.rot(lj.end);
+                const IkResult r = solve_two_bone(s, p, l, target, pole);
+                CHECK(r.reached, "%s IK %s dir %zu at %.2f reach: off by %.4f m", label, s[lj.root].name.data(), k, frac, r.error);
+                const WorldPose w = forward_kinematics(s, p);
+                for (J j : {lj.root, lj.mid, lj.end})
+                    CHECK(within_limits(s[j], p[j], 1e-6), "%s IK left %s outside limits", label, s[j].name.data());
+                // The mid joint bends toward the pole.
+                const Vec3 dir = normalize(target - a);
+                const Vec3 m = w.pos(lj.mid) - a, pp = pole - a;
+                CHECK(dot(m - dir * dot(m, dir), pp - dir * dot(pp, dir)) > 0, "%s IK %s bent away from the pole", label, s[lj.mid].name.data());
+                if (within_limits(s[lj.end], w.rot(lj.mid).conjugate() * end_before, 1e-6))
+                    CHECK(same_rot(w.rot(lj.end), end_before, 1e-9), "%s IK turned the %s", label, s[lj.end].name.data());
+            }
+
+        // Out of reach: the limb points straight at the target.
+        {
+            Pose p;
+            const WorldPose w0 = forward_kinematics(s, p);
+            const Vec3 a = w0.pos(lj.root);
+            const Vec3 target = a + normalize(arm ? Vec3{0.3 * sx, -0.2, 1} : Vec3{0.1 * sx, -1, 0.3}) * (1.5 * reach);
+            const IkResult r = solve_two_bone(s, p, l, target, default_pole(s, w0, l));
+            const WorldPose w = forward_kinematics(s, p);
+            CHECK(!r.reached, "%s IK claims an unreachable target", label);
+            CHECK(near(length(w.pos(lj.end) - a), reach, 1e-4 * reach), "%s IK not stretched toward a far target", label);
+            CHECK(dot(normalize(w.pos(lj.end) - a), normalize(target - a)) > 0.9999, "%s IK not aimed at a far target", label);
+        }
+    }
+
+    // Foot pinning: drop the pelvis a fifth of the leg and the feet stay put, knees forward.
+    {
+        const Pose before;
+        Pose p = before;
+        p.root_offset = {0.03, -0.2 * s.landmarks.hip, 0.02};  // a fifth of leg length
+        keep_feet_planted(s, p, before);
+        const WorldPose w0 = forward_kinematics(s, before), w = forward_kinematics(s, p);
+        for (J a : {J::AnkleL, J::AnkleR}) {
+            CHECK(near3(w.pos(a), w0.pos(a), 1e-4), "%s crouch: %s slid (%.4f m)", label, s[a].name.data(), length(w.pos(a) - w0.pos(a)));
+            CHECK(same_rot(w.rot(a), w0.rot(a), 1e-6), "%s crouch: %s turned (dorsiflexion %.1f)", label, s[a].name.data(), to_angles(p[a]).x);
+        }
+        CHECK(w.pos(J::KneeL).z > w.pos(J::AnkleL).z && w.pos(J::KneeR).z > w.pos(J::AnkleR).z, "%s crouch: knees not forward", label);
+        // A pinned hand stays put while the chest turns.
+        Pose q;
+        q[J::ShoulderL] = from_angles({-30, 0, 10});
+        q[J::ElbowL] = from_angles({-70, 0, 0});  // bent, so there's slack to follow the chest
+        const Pin hand = capture_pin(forward_kinematics(s, q), Limb::ArmL);
+        q[J::Chest] = clamp_to_limits(s[J::Chest], from_angles({10, 20, 5}));
+        CHECK(apply_pin(s, q, hand).reached, "%s pinned hand lost", label);
+    }
+}
+
+static void check_files() {
+    const Skeleton s = build_rest_skeleton(preset(Preset::HeroFemale));
+
+    // Figure.
+    BodyParams b = preset(Preset::HeroMale);
+    b.mass = 0.73; b.neck = 1.1;
+    const BodyParams b2 = figure_from_json(figure_to_json(b));
+    CHECK(b2.stature_cm == b.stature_cm && b2.heads == b.heads && b2.age == b.age && b2.build == b.build &&
+          b2.mass == b.mass && b2.legs == b.legs && b2.arms == b.arms && b2.neck == b.neck &&
+          b2.shoulders == b.shoulders && b2.hips == b.hips, "figure round trip");
+
+    // Pose: exact round trip, by name.
+    Pose p;
+    for (int i = 1; i < kJointCount; ++i)
+        p.rotation[i] = clamp_to_limits(s.joints[i], Quat{1 + wave(i, 5), 0.5 * wave(i, 6), 0.5 * wave(i, 7), 0.5 * wave(i, 8)}.normalized());
+    p.rotation[0] = from_angles({0, 35, 0});
+    p.root_offset = {0.1, -0.2, 0.05};
+    const Pose p2 = pose_from_json(s, pose_to_json(s, p));
+    bool same = near3(p2.root_offset, p.root_offset, 1e-12);
+    for (int i = 0; i < kJointCount; ++i) same = same && same_rot(p2.rotation[i], p.rotation[i], 1e-9);
+    CHECK(same, "pose round trip");
+
+    // A pose applies to any figure: same rotations on a child.
+    const Skeleton child = build_rest_skeleton(preset(Preset::Child6));
+    const Pose pc = pose_from_json(child, pose_to_json(s, p));
+    CHECK(same_rot(pc[J::ElbowL], p[J::ElbowL], 1e-9), "pose doesn't carry to another figure");
+
+    // Forgiving reads: unknown joints ignored, missing joints at rest, out-of-range clamped.
+    const Pose p3 = pose_from_json(s, R"({"format":"mannequin.pose","version":1,
+        "joints":{"elbow.L":[0.7071067811865476,0.7071067811865476,0,0],"finger3.L":[1,0,0,0]}})");
+    CHECK(same_rot(p3[J::ElbowL], Quat{}, 1e-9), "loaded pose not clamped (elbow bent backwards)");
+    CHECK(same_rot(p3[J::KneeR], Quat{}, 1e-12) && p3.root_offset == Vec3{}, "missing joints not at rest");
+
+    // Errors: wrong format, newer version, not JSON.
+    auto throws = [](auto f) { try { f(); } catch (const FileError&) { return true; } return false; };
+    CHECK(throws([&] { pose_from_json(s, R"({"format":"mannequin.figure","version":1})"); }), "wrong format accepted");
+    CHECK(throws([&] { figure_from_json(R"({"format":"mannequin.figure","version":99})"); }), "newer version accepted");
+    CHECK(throws([&] { scene_from_json("{not json"); }), "broken JSON accepted");
+    CHECK(throws([&] { scene_from_json("[1,2]"); }), "non-object accepted");
+
+    // Scene: two figures, lights, shots, style.
+    Scene sc = default_scene();
+    CHECK(sc.figures.size() == 1 && sc.lights.size() == 1 && sc.lights[0].casts_shadow, "default scene");
+    Figure f2;
+    f2.name = "Villain";
+    f2.body = preset(Preset::HeroFemale);
+    f2.pose = p;
+    f2.placement = {{1.2, 0, -0.5}, 140};
+    sc.figures.push_back(f2);
+    Light fill; fill.position = {-2, 1.5, 1}; fill.intensity = 0.4; fill.color = {0.8, 0.85, 1};
+    sc.lights.push_back(fill);
+    sc.shots.push_back({"1A", {0.5, 0.4, 3}, {0, 1.2, 0}, 24, 12, "2.39:1"});
+    sc.style = Style::Cel;
+    sc.ambient = 0.15;
+    const Scene sc2 = scene_from_json(scene_to_json(sc));
+    CHECK(sc2.figures.size() == 2 && sc2.lights.size() == 2 && sc2.shots.size() == 1, "scene round trip: counts");
+    if (sc2.figures.size() == 2 && sc2.lights.size() == 2 && sc2.shots.size() == 1) {
+        const Figure& g = sc2.figures[1];
+        CHECK(g.name == "Villain" && g.body.heads == 9.0 && near3(g.placement.position, {1.2, 0, -0.5}, 0) &&
+              g.placement.heading_deg == 140 && same_rot(g.pose[J::KneeL], p[J::KneeL], 1e-9), "scene round trip: figure");
+        CHECK(sc2.lights[1].intensity == 0.4 && near3(sc2.lights[1].color, {0.8, 0.85, 1}, 0) && !sc2.lights[1].casts_shadow,
+              "scene round trip: light");
+        const Shot& sh = sc2.shots[0];
+        CHECK(sh.name == "1A" && sh.focal_mm == 24 && sh.roll_deg == 12 && sh.aspect == "2.39:1" && near3(sh.eye, {0.5, 0.4, 3}, 0),
+              "scene round trip: shot");
+        CHECK(sc2.style == Style::Cel && sc2.ambient == 0.15, "scene round trip: style");
+    }
+
+    // Through a real file.
+    const auto path = std::filesystem::temp_directory_path() / "mannequin_selftest.mannequin";
+    write_text(path, scene_to_json(sc));
+    CHECK(scene_from_json(read_text(path)).figures.size() == 2, "scene file round trip");
+    CHECK(!std::filesystem::exists(path.string() + ".tmp"), "save left a temp file");
+    std::filesystem::remove(path);
 }
 
 int main() {
@@ -148,6 +472,22 @@ int main() {
         const Vec3 v = Quat::axis_angle({0, 1, 0}, deg2rad(90)).rotate({1, 0, 0});
         CHECK(near(v.x, 0, 1e-12) && near(v.y, 0, 1e-12) && near(v.z, -1, 1e-12), "quat rotate");
     }
+
+    // M1: pose, forward kinematics, limits, IK, mirroring, files.
+    for (Preset pr : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale, Preset::HeroFemale,
+                      Preset::Elderly}) {
+        const Skeleton s = build_rest_skeleton(preset(pr));
+        const std::string label(preset_name(pr));
+        check_fk(s, label.c_str());
+        check_ik(s, label.c_str());
+    }
+    {
+        const Skeleton s = build_rest_skeleton(preset(Preset::AdultMale));
+        check_angles_and_limits(s);
+        check_signs(s);
+        check_mirror(s);
+    }
+    check_files();
 
     std::printf("selftest: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

@@ -95,21 +95,26 @@ Skeleton build_rest_skeleton(const BodyParams& b) {
         at(L ? J::ToeL : J::ToeR)           = {sx * hipHalf, 0.015 * scale, foot * 0.70};
     }
 
-    // Limits: rotation about local x (flex), y (twist), z (side/abduction).
-    // Signs follow the right-hand rule in the figure's frame; M1 pins them
-    // down per joint with selftest checks ("an elbow cannot bend backwards").
+    // Limits, in degrees, for the left side and the spine (see Pose.hpp for
+    // how the three numbers are read). Right-hand rule in the figure's frame:
+    //   x  negative swings a hanging limb forward (+z); positive tips the
+    //      spine, neck and head forward, and the foot and toes down.
+    //   z  positive swings a left limb out to the side (+x).
+    // Pinned down by selftest checks ("an elbow can't bend backwards").
+    // The wrist hangs palm in, so flexion (toward the palm) is about z and
+    // radial/ulnar deviation (thumb forward/back) is about x.
     const Limits spine  = lim({-30, -30, -25}, {45, 30, 25});
     const Limits neck   = lim({-40, -60, -35}, {50, 60, 35});
     const Limits head   = lim({-30, -20, -15}, {30, 20, 15});
     const Limits clav   = lim({-15, 0, -10}, {15, 0, 30});
     const Limits shldr  = lim({-180, -90, -40}, {60, 90, 180});
     const Limits elbow  = lim({-150, 0, 0}, {0, 0, 0});
-    const Limits wrist  = lim({-80, -80, -20}, {80, 90, 30});
+    const Limits wrist  = lim({-20, -80, -80}, {30, 90, 70});
     const Limits thumb  = lim({-20, -30, -10}, {60, 30, 50});
     const Limits hip    = lim({-120, -45, -30}, {30, 45, 45});
     const Limits knee   = lim({0, 0, 0}, {150, 0, 0});
-    const Limits ankle  = lim({-45, -15, -25}, {20, 15, 25});
-    const Limits toe    = lim({-40, 0, 0}, {60, 0, 0});
+    const Limits ankle  = lim({-40, -15, -25}, {45, 15, 25});  // dorsiflexion 40: weight-bearing, as in a squat
+    const Limits toe    = lim({-60, 0, 0}, {40, 0, 0});
     const Limits root   = lim({-180, -180, -180}, {180, 180, 180});
 
     auto mirror = [](Limits l) {   // the right side: y and z rotations flip sign
