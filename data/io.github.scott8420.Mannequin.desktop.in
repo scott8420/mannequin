@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Mannequin
+GenericName=Figure Poser
+Comment=Pose 3D figures for drawing reference, storyboards and layout
+Exec=@BINDIR@/mannequin
+Icon=io.github.scott8420.Mannequin
+Terminal=false
+Categories=Graphics;3DGraphics;Art;
+Keywords=pose;figure;drawing;mannequin;anatomy;storyboard;reference;foreshortening;
+StartupNotify=true

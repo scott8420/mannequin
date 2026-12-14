@@ -1,0 +1,68 @@
+#include "core/Body.hpp"
+
+#include <algorithm>
+#include <array>
+#include <utility>
+
+namespace mannequin {
+namespace {
+
+// (age, value) points, interpolated linearly, clamped at both ends.
+template <std::size_t N>
+double table(const std::array<std::pair<double, double>, N>& t, double age) {
+    if (age <= t.front().first) return t.front().second;
+    if (age >= t.back().first) return t.back().second;
+    for (std::size_t i = 1; i < N; ++i) {
+        if (age <= t[i].first) {
+            const auto [a0, v0] = t[i - 1];
+            const auto [a1, v1] = t[i];
+            return v0 + (v1 - v0) * (age - a0) / (a1 - a0);
+        }
+    }
+    return t.back().second;
+}
+
+// The artists' standard: about 4 heads at one year, 7.5 from adulthood, a
+// little less in old age as the spine settles.
+constexpr std::array<std::pair<double, double>, 8> kHeads{{
+    {1, 4.0}, {3, 4.75}, {6, 5.5}, {10, 6.25}, {14, 7.0}, {18, 7.5}, {60, 7.5}, {85, 7.25}}};
+
+constexpr std::array<std::pair<double, double>, 8> kStature{{
+    {1, 75}, {3, 95}, {6, 116}, {10, 138}, {14, 160}, {18, 170}, {60, 170}, {85, 164}}};
+
+// Children's legs are relatively short; this scales hip height within the body.
+constexpr std::array<std::pair<double, double>, 6> kLegs{{
+    {1, 0.80}, {3, 0.88}, {6, 0.93}, {10, 0.97}, {14, 1.0}, {18, 1.0}}};
+
+}  // namespace
+
+double heads_for_age(double age) { return table(kHeads, age); }
+double stature_for_age(double age) { return table(kStature, age); }
+double leg_factor_for_age(double age) { return table(kLegs, age); }
+
+BodyParams preset(Preset p) {
+    BodyParams b;
+    switch (p) {
+    case Preset::AdultMale:   b.stature_cm = 176; b.heads = 7.5;  b.age = 30; b.build = 1.0; b.mass = 0.4; break;
+    case Preset::AdultFemale: b.stature_cm = 163; b.heads = 7.5;  b.age = 30; b.build = 0.0; b.mass = 0.35; break;
+    case Preset::Child6:      b.age = 6;  b.stature_cm = stature_for_age(6);  b.heads = heads_for_age(6);  b.build = 0.5; b.mass = 0.35; break;
+    case Preset::Teen14:      b.age = 14; b.stature_cm = stature_for_age(14); b.heads = heads_for_age(14); b.build = 0.5; b.mass = 0.3; break;
+    case Preset::Heroic:      b.stature_cm = 188; b.heads = 8.5;  b.age = 30; b.build = 1.0; b.mass = 0.6; b.legs = 1.04; break;
+    case Preset::Elderly:     b.age = 80; b.stature_cm = 166; b.heads = heads_for_age(80); b.build = 0.5; b.mass = 0.5; break;
+    }
+    return b;
+}
+
+std::string_view preset_name(Preset p) {
+    switch (p) {
+    case Preset::AdultMale:   return "Adult male";
+    case Preset::AdultFemale: return "Adult female";
+    case Preset::Child6:      return "Child (6)";
+    case Preset::Teen14:      return "Teen (14)";
+    case Preset::Heroic:      return "Heroic";
+    case Preset::Elderly:     return "Elderly";
+    }
+    return {};
+}
+
+}  // namespace mannequin

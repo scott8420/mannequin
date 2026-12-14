@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Compiled into the binary: the app icon (so an uninstalled build has it)
+     and the GLSL shaders. -->
+<gresources>
+  <gresource prefix="/io/github/scott8420/Mannequin">
+    <file alias="icons/scalable/apps/io.github.scott8420.Mannequin.svg" preprocess="xml-stripblanks">data/io.github.scott8420.Mannequin.svg</file>
+    <file alias="shaders/lines.vert">shaders/lines.vert</file>
+    <file alias="shaders/lines.frag">shaders/lines.frag</file>
+  </gresource>
+</gresources>

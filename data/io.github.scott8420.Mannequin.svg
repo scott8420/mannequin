@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3d3846"/><stop offset="1" stop-color="#241f31"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f6d9a8"/><stop offset="1" stop-color="#c99a5b"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="url(#bg)"/>
+  <ellipse cx="64" cy="112" rx="26" ry="4" fill="#000" opacity=".3"/>
+  <g fill="url(#wood)" stroke="#8f6a3a" stroke-width="1.5">
+    <!-- legs: one planted, one stepping -->
+    <rect x="52" y="70" width="9" height="40" rx="4.5" transform="rotate(8 56 72)"/>
+    <rect x="66" y="70" width="9" height="40" rx="4.5" transform="rotate(-14 70 72)"/>
+    <!-- arms: one raised, one down -->
+    <rect x="72" y="22" width="8" height="34" rx="4" transform="rotate(38 76 46)"/>
+    <rect x="44" y="40" width="8" height="34" rx="4" transform="rotate(12 48 42)"/>
+    <!-- torso and pelvis -->
+    <rect x="50" y="36" width="28" height="26" rx="12"/>
+    <rect x="52" y="60" width="24" height="14" rx="7"/>
+    <!-- head -->
+    <ellipse cx="66" cy="25" rx="9" ry="11"/>
+  </g>
+  <g fill="#fff3d6" stroke="#8f6a3a" stroke-width="1">
+    <circle cx="64" cy="36" r="3"/><circle cx="51" cy="42" r="3.2"/><circle cx="77" cy="42" r="3.2"/>
+    <circle cx="58" cy="73" r="3.2"/><circle cx="71" cy="73" r="3.2"/>
+  </g>
+</svg>

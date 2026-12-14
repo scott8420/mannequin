@@ -1,0 +1,71 @@
+# Mannequin
+
+A 3D posing mannequin for artists. Build a figure with correct proportions,
+pose it, put the camera where you'd stand, light it, and export the view as a
+reference image — for figure drawing, comics, storyboards and layout.
+
+Think of the wooden artist's mannequin on your desk, with a movable camera, a
+real lens for foreshortening, and storyboard shot presets.
+
+**Status: early development.** The scaffold builds and shows the generated
+skeleton; posing, the body mesh, camera presets, lights and export are on the
+way.
+
+## Planned for 1.0
+
+- **Bodies generated in code** from stature and "heads tall" (about 7.5 for an
+  adult, 4 to 6 for children), with sliders for age, build, mass, and leg, arm
+  and neck length. Presets for adult male, adult female, child, teen, heroic
+  and elderly.
+- **Posing** with anatomical joint limits, rotation rings, and drag-a-hand or
+  drag-a-foot IK. Mirror, undo, and pose presets.
+- **Storyboard camera:** focal length from 18 to 200 mm, shot sizes (close-up
+  to long shot), angles (low, high, worm's-eye, bird's-eye, Dutch, 3/4,
+  profile), frame guides and saved shots.
+- **Overlays:** horizon, perspective grid, head-unit marks, box mode.
+- **Lights:** up to four, with classic presets and a cast shadow from the key
+  light.
+- **Styles:** shaded, ink outline, shaded + ink, cel.
+- **PNG export** at any size, with a transparent background option.
+
+Later: a figure manager (character library, exaggerated proportions, posable
+fingers, several figures per scene, props), then simple clothing.
+
+Everything draws in real time. Mannequin is a drawing aid, not a renderer.
+
+## Build
+
+Needs CMake 3.20+, a C++23 compiler, gtkmm 4.10+, libadwaita 1.5+ and epoxy.
+
+| Distro | Packages |
+|---|---|
+| Fedora | `sudo dnf install cmake gcc-c++ gtkmm4.0-devel libadwaita-devel libepoxy-devel` |
+| Debian / Ubuntu | `sudo apt install cmake g++ libgtkmm-4.0-dev libadwaita-1-dev libepoxy-dev` |
+| Arch | `sudo pacman -S cmake gcc gtkmm-4.0 libadwaita libepoxy` |
+
+```sh
+git clone https://github.com/scott8420/mannequin
+cd mannequin
+./build.sh           # builds into ./build and runs the selftest
+./build/mannequin
+```
+
+Install for your user with `./install.sh` (or `./install.sh --system` for
+`/usr/local`); remove with `./uninstall.sh` and the same flag.
+
+Runs on x86_64 and ARM64 Linux. It needs OpenGL ES 3.0, which every current
+desktop driver provides.
+
+## Layout
+
+```
+include/core, src/core   proportions, skeleton (later pose, IK, files) -- no GTK
+src/selftest.cpp         checks the core headless
+include/ui, src/ui       the GTK app: window, sidebar, GL viewport
+shaders/                 GLSL ES, compiled into the binary
+data/                    icon, .desktop, resource list
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

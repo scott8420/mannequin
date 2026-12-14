@@ -1,0 +1,47 @@
+#include "ui/App.hpp"
+#include "ui/Shell.hpp"
+
+#include <adwaita.h>
+
+#ifndef MANNEQUIN_VERSION
+#define MANNEQUIN_VERSION "0.0.0"
+#endif
+
+namespace mannequin {
+
+Glib::RefPtr<App> App::create() { return Glib::make_refptr_for_instance(new App()); }
+
+App::App() : Gtk::Application("io.github.scott8420.Mannequin") {}
+
+void App::on_startup() {
+    Gtk::Application::on_startup();
+    adw_init();   // stylesheet + light/dark from the desktop, before any window
+
+    add_action("about", sigc::mem_fun(*this, &App::show_about));
+    add_action("quit", [this] { quit(); });
+    set_accel_for_action("app.quit", "<Control>q");
+}
+
+void App::on_activate() {
+    if (!m_shell) {
+        Gtk::Window::set_default_icon_name("io.github.scott8420.Mannequin");
+        m_shell = new Shell();
+        add_window(*m_shell);
+    }
+    m_shell->present();
+}
+
+void App::show_about() {
+    AdwDialog* d = adw_about_dialog_new();
+    auto* a = ADW_ABOUT_DIALOG(d);
+    adw_about_dialog_set_application_name(a, "Mannequin");
+    adw_about_dialog_set_application_icon(a, "io.github.scott8420.Mannequin");
+    adw_about_dialog_set_version(a, MANNEQUIN_VERSION);
+    adw_about_dialog_set_developer_name(a, "Scott");
+    adw_about_dialog_set_comments(a, "A 3D posing mannequin for figure drawing, storyboards and layout.");
+    adw_about_dialog_set_website(a, "https://github.com/scott8420/mannequin");
+    adw_about_dialog_set_license_type(a, GTK_LICENSE_MIT_X11);
+    adw_dialog_present(d, m_shell ? GTK_WIDGET(m_shell->gobj()) : nullptr);
+}
+
+}  // namespace mannequin
