@@ -2,6 +2,7 @@
 #include "core/Body.hpp"
 #include "core/Pose.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,7 @@ struct Scene {
     std::vector<Figure> figures;
     std::vector<Light> lights;
     std::vector<Shot> shots;
+    std::optional<Shot> view;           // the camera as last left (name unused)
     Style style = Style::Shaded;
     double ambient = 0.25;
     double line_weight = 1.5;           // ink line width, pixels at 1x

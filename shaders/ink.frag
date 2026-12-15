@@ -48,5 +48,5 @@ void main() {
         }
     }
     vec3 line = u_line;
-    o_color = vec4(mix(base.rgb, line, edge), 1.0);
+    o_color = vec4(mix(base.rgb, line, edge), max(base.a, edge));   // transparent exports keep the lines
 }

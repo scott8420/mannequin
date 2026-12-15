@@ -15,6 +15,7 @@ protected:
     App();
     void on_startup() override;
     void on_activate() override;
+    void on_open(const type_vec_files& files, const Glib::ustring& hint) override;
 
 private:
     void show_about();

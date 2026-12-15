@@ -68,6 +68,11 @@ struct Rect {
 // The largest rectangle of `ratio` centred in a view of `view_aspect`; the
 // whole view for ratio <= 0. `inset` shrinks it about its centre (0.9 = title safe).
 Rect frame_rect(double view_aspect, double ratio, double inset = 1.0);
+// A frame aspect by name: a preset name ("2.39:1"), or any "W:H" / "W" such as
+// "1.50:1"; 0 for "Off" or anything unreadable. aspect_name is the inverse
+// (a preset's name when it matches, else "W.WW:1").
+double aspect_ratio(std::string_view name);
+std::string aspect_name(double ratio);
 // Maps `r` onto the whole of NDC: multiply a projection by it to render just the frame.
 Mat4 crop_matrix(const Rect& r);
 constexpr double kActionSafe = 0.93, kTitleSafe = 0.90;   // SMPTE ST 2046-1

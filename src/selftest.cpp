@@ -377,6 +377,7 @@ static void check_files() {
     sc.line_weight = 2.5;
     sc.line_color = {0.2, 0.3, 0.9};
     sc.tones = 4;
+    sc.view = Shot{"", {1, 1.5, 3}, {0, 1, 0}, 85, 5, 0, "4:3"};
     const Scene sc2 = scene_from_json(scene_to_json(sc));
     CHECK(sc2.figures.size() == 2 && sc2.lights.size() == 2 && sc2.shots.size() == 1, "scene round trip: counts");
     if (sc2.figures.size() == 2 && sc2.lights.size() == 2 && sc2.shots.size() == 1) {
@@ -389,6 +390,10 @@ static void check_files() {
         CHECK(sh.name == "1A" && sh.focal_mm == 24 && sh.roll_deg == 12 && sh.aspect == "2.39:1" && near3(sh.eye, {0.5, 0.4, 3}, 0),
               "scene round trip: shot");
         CHECK(sc2.style == Style::Cel && sc2.ambient == 0.15, "scene round trip: style");
+        CHECK(sc2.view && sc2.view->focal_mm == 85 && sc2.view->roll_deg == 5 && sc2.view->aspect == "4:3" &&
+                  near3(sc2.view->eye, {1, 1.5, 3}, 1e-12),
+              "scene round trip: view");
+        CHECK(!scene_from_json(scene_to_json(Scene{})).view, "scene without a view");
         CHECK(sc2.line_weight == 2.5 && near3(sc2.line_color, {0.2, 0.3, 0.9}, 1e-12) && sc2.tones == 4,
               "scene round trip: ink settings");
     }
@@ -916,6 +921,20 @@ static void check_lighting() {
     CHECK(cel_tone(0.5, 1) == cel_tone(0.5, 2) && cel_tone(0.5, 9) == cel_tone(0.5, 4), "cel tones clamp to 2..4");
 }
 
+// ── M6: files ───────────────────────────────────────────────────────────────
+static void check_aspects() {
+    for (const FrameAspect& fa : kFrameAspects) {
+        CHECK(aspect_ratio(fa.name) == fa.ratio, "aspect %s by name", std::string(fa.name).c_str());
+        CHECK(aspect_name(fa.ratio) == fa.name, "aspect name %s", std::string(fa.name).c_str());
+    }
+    CHECK(near(aspect_ratio("1.50:1"), 1.5, 1e-12) && near(aspect_ratio("3:2"), 1.5, 1e-12) && near(aspect_ratio("2"), 2, 1e-12),
+          "custom aspects");
+    CHECK(aspect_ratio("Custom") == 0 && aspect_ratio("") == 0 && aspect_ratio("1:0") == 0 && aspect_ratio("x:1") == 0 &&
+              aspect_ratio("2:1 ") == 0 && aspect_ratio("-1:1") == 0 && aspect_ratio("100:1") == 0,
+          "bad aspects read as off");
+    CHECK(aspect_name(1.5) == "1.50:1" && aspect_ratio(aspect_name(1.5)) == 1.5 && aspect_name(0) == "Off", "custom aspect names");
+}
+
 int main() {
     // Every preset: structure, symmetry, order, stature and head height exact.
     for (Preset p : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale, Preset::HeroFemale,
@@ -1039,6 +1058,9 @@ int main() {
 
     // M5: lights and styles.
     check_lighting();
+
+    // M6: files.
+    check_aspects();
 
     std::printf("selftest: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

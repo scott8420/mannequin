@@ -1,6 +1,9 @@
 #include "core/Storyboard.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <format>
 #include <limits>
 
 namespace mannequin {
@@ -165,6 +168,31 @@ Mat4 crop_matrix(const Rect& r) {
 
 std::string shot_name(int index) {
     return std::to_string(index / 26 + 1) + static_cast<char>('A' + index % 26);
+}
+
+double aspect_ratio(std::string_view name) {
+    for (const FrameAspect& fa : kFrameAspects)
+        if (fa.name == name) return fa.ratio;
+    const std::string s(name);
+    char* end = nullptr;
+    const double w = std::strtod(s.c_str(), &end);
+    if (end == s.c_str() || !(w > 0)) return 0;
+    double h = 1;
+    if (*end == ':') {
+        const char* hs = end + 1;
+        h = std::strtod(hs, &end);
+        if (end == hs || !(h > 0)) return 0;
+    }
+    if (*end != '\0') return 0;
+    const double r = w / h;
+    return r >= 0.2 && r <= 10 ? r : 0;
+}
+
+std::string aspect_name(double ratio) {
+    if (!(ratio > 0)) return "Off";
+    for (const FrameAspect& fa : kFrameAspects)
+        if (fa.ratio > 0 && std::fabs(fa.ratio - ratio) < 1e-6) return std::string(fa.name);
+    return std::format("{:.2f}:1", ratio);
 }
 
 Shot shot_from_camera(const Camera& c, std::string name, std::string aspect) {

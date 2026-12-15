@@ -172,6 +172,7 @@ std::string scene_to_json(const Scene& scene) {
     for (const Light& l : scene.lights) j["lights"].push_back(light_json(l));
     j["shots"] = json::array();
     for (const Shot& s : scene.shots) j["shots"].push_back(shot_json(s));
+    if (scene.view) j["view"] = shot_json(*scene.view);
     j["style"] = kStyleNames[static_cast<int>(scene.style)];
     j["line_weight"] = scene.line_weight;
     j["line_color"] = vec(scene.line_color);
@@ -196,6 +197,7 @@ Scene scene_from_json(std::string_view text) {
     });
     scene.lights = list_from<Light>(j, "lights", light_from);
     scene.shots = list_from<Shot>(j, "shots", shot_from);
+    if (j.contains("view") && j["view"].is_object()) scene.view = shot_from(j["view"]);
     std::string style;
     get(j, "style", style);
     get(j, "line_weight", scene.line_weight);

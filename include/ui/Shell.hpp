@@ -24,6 +24,7 @@
 #include <gtkmm/colordialogbutton.h>
 
 #include <array>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,7 @@ namespace mannequin {
 class Shell : public Gtk::ApplicationWindow {
 public:
     Shell();
+    void open_path(const std::filesystem::path& path);   // a .mannequin file (command line, file manager)
 
 private:
     struct Slider {
@@ -54,6 +56,30 @@ private:
     void apply_lights();           // widgets -> viewport
     void apply_look();
     void apply_light_preset(LightPreset p);
+
+    // Document (Document.cpp): the scene as a whole, files, autosave, export.
+    Scene current_scene() const;
+    void load_scene(const Scene& scene);       // replaces everything; clears undo
+    void mark_dirty();                         // and schedule an autosave
+    void autosave_now();
+    void restore_autosave();
+    void update_title();
+    void new_scene();
+    void open_scene();
+    void save_scene(bool ask_path);
+    void write_scene(const std::filesystem::path& path);
+    void import_pose();
+    void export_pose();
+    void import_figure();
+    void export_figure();
+    void export_png();
+    void export_png_to(const std::filesystem::path& target, bool all_shots, int width, bool transparent);
+    void regenerate_thumbs();
+    std::string current_aspect_name() const;
+    void select_aspect(const std::string& name);
+    Rect guide_rect_for(const std::string& aspect) const;   // the frame guide dropdown, custom included
+    void show_error(const std::string& heading, const std::string& detail);
+    bool on_close_request() override;
     void apply_shot_preset();
     void apply_overlays();
     void snapshot();
@@ -131,6 +157,11 @@ private:
     std::vector<Shot> m_shots;
     std::vector<Glib::RefPtr<Gdk::Texture>> m_thumbs;
     int m_next_shot = 0;
+
+    std::filesystem::path m_file;              // empty: untitled
+    bool m_dirty = false;
+    bool m_loading = false;
+    sigc::connection m_autosave;
 
     Viewport m_viewport;
 };

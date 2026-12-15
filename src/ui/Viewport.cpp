@@ -962,6 +962,11 @@ void Viewport::draw_scene(const Mat4& view_proj, const Vec3& eye) {
         glDrawElements(GL_TRIANGLES, m_index_count, GL_UNSIGNED_INT, nullptr);
     }
 
+    if (m_transparent) {   // a transparent export: the figure alone
+        glBindVertexArray(0);
+        glUseProgram(0);
+        return;
+    }
     // Floor (both sides visible: the camera may dip below it, and then it is
     // nearly clear so the figure shows through from underneath).
     const bool ink_page = m_look.style == Style::Ink;
@@ -1221,7 +1226,8 @@ void Viewport::render_image(unsigned target, int w, int h, const Mat4& view_proj
         const GLenum bufs[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
         glDrawBuffers(2, bufs);
         glViewport(0, 0, w, h);
-        const float c0[] = {float(back.x), float(back.y), float(back.z), 1.0f}, c1[] = {0.5f, 1.0f, 0.5f, 0.0f};
+        const float c0[] = {float(back.x), float(back.y), float(back.z), m_transparent ? 0.0f : 1.0f},
+                    c1[] = {0.5f, 1.0f, 0.5f, 0.0f};
         glClearBufferfv(GL_COLOR, 0, c0);
         glClearBufferfv(GL_COLOR, 1, c1);
         glClear(GL_DEPTH_BUFFER_BIT);
@@ -1240,7 +1246,7 @@ void Viewport::render_image(unsigned target, int w, int h, const Mat4& view_proj
             glUniform1i(glGetUniformLocation(m_ink_program, names[i]), i);
         }
         glActiveTexture(GL_TEXTURE0);
-        const double scale = double(h) / std::max(1, get_height());   // lines keep their look in thumbnails and HiDPI
+        const double scale = m_line_scale > 0 ? m_line_scale : double(get_scale_factor());   // HiDPI, exports
         glUniform2f(glGetUniformLocation(m_ink_program, "u_texel"), 1.0f / w, 1.0f / h);
         glUniform1f(glGetUniformLocation(m_ink_program, "u_weight"), float(m_look.line_weight * std::max(scale, 0.5)));
         const Vec3& lc = m_look.line_color;
@@ -1256,7 +1262,7 @@ void Viewport::render_image(unsigned target, int w, int h, const Mat4& view_proj
     } else {
         glBindFramebuffer(GL_FRAMEBUFFER, target);
         glViewport(0, 0, w, h);
-        glClearColor(float(back.x), float(back.y), float(back.z), 1.0f);
+        glClearColor(float(back.x), float(back.y), float(back.z), m_transparent ? 0.0f : 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         draw_scene(view_proj, eye);
     }
@@ -1315,14 +1321,33 @@ bool Viewport::on_render(const Glib::RefPtr<Gdk::GLContext>&) {
 }
 
 Glib::RefPtr<Gdk::Texture> Viewport::render_thumbnail(int width) {
+    const Rect fr = guide_rect();
+    const double frame_aspect = aspect() * (fr.x1 - fr.x0) / (fr.y1 - fr.y0);
+    const int w = std::max(16, width), h = std::max(16, int(std::lround(width / frame_aspect)));
+    return render_offscreen(m_camera, aspect(), fr, w, h, false);
+}
+
+int Viewport::max_render_size() {
+    if (!get_realized()) return 4096;
+    make_current();
+    if (has_error()) return 4096;
+    GLint tex = 0, rb = 0, vp[2] = {0, 0};
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &tex);
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &rb);
+    glGetIntegerv(GL_MAX_VIEWPORT_DIMS, vp);
+    return std::max(256, std::min({tex, rb, vp[0], vp[1], 16384}));
+}
+
+Glib::RefPtr<Gdk::Texture> Viewport::render_offscreen(const Camera& cam, double view_aspect, const Rect& guide, int w,
+                                                      int h, bool transparent) {
     if (!get_realized() || !m_body_program) return {};
     make_current();
     if (has_error()) return {};
     if (m_mesh_dirty) upload_mesh();
-
-    const Rect fr = guide_rect();
-    const double frame_aspect = aspect() * (fr.x1 - fr.x0) / (fr.y1 - fr.y0);
-    const int w = std::max(16, width), h = std::max(16, int(std::lround(width / frame_aspect)));
+    const int limit = max_render_size();
+    make_current();
+    w = std::clamp(w, 1, limit);
+    h = std::clamp(h, 1, limit);
 
     unsigned fbo = 0, rbs[2] = {0, 0};
     glGenFramebuffers(1, &fbo);
@@ -1330,16 +1355,22 @@ Glib::RefPtr<Gdk::Texture> Viewport::render_thumbnail(int width) {
     glBindRenderbuffer(GL_RENDERBUFFER, rbs[0]);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
     glBindRenderbuffer(GL_RENDERBUFFER, rbs[1]);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, w, h);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rbs[0]);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rbs[1]);
 
     Glib::RefPtr<Gdk::Texture> tex;
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
-        render_image(fbo, w, h, crop_matrix(fr) * m_camera.projection(aspect()) * m_camera.view(), m_camera.eye(), 0.05,
-                     200.0, m_camera.ortho());
+        m_transparent = transparent;
+        // Lines keep the weight they have in the view, relative to the frame.
+        m_line_scale = double(h) / std::max(1.0, (guide.y1 - guide.y0) / 2 * std::max(1, get_height()));
+        render_image(fbo, w, h, crop_matrix(guide) * cam.projection(view_aspect) * cam.view(), cam.eye(), 0.05, 200.0,
+                     cam.ortho());
+        m_transparent = false;
+        m_line_scale = 0;
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
         std::vector<unsigned char> px(std::size_t(w) * h * 4), flipped(px.size());
         glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         for (int row = 0; row < h; ++row)   // GL rows run bottom-up

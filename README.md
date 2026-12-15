@@ -7,10 +7,16 @@ reference image — for figure drawing, comics, storyboards and layout.
 Think of the wooden artist's mannequin on your desk, with a movable camera, a
 real lens for foreshortening, and storyboard shot presets.
 
-**Status: early development.** Build a figure with the body sliders and
-presets, pose it by dragging hands and feet or turning joints with rotation
-rings, frame it with storyboard shot presets, frame guides and saved shots,
-then light it and pick a render style. PNG export is on the way.
+**Version 1.0.** Build a figure with the body sliders and presets, pose it by
+dragging hands and feet or turning joints with rotation rings, frame it with
+storyboard shot presets, frame guides and saved shots, light it, pick a
+render style, and export PNGs.
+
+![Lights and the shaded style](screenshots/light-page.png)
+
+![Shaded, ink, shaded + ink and cel](screenshots/styles.png)
+
+![Frame guide, thirds, horizon, vanishing points, head ruler and landmarks](screenshots/storyboard.png)
 
 ## Posing
 
@@ -68,13 +74,30 @@ tones + ink), with line weight and colour. What you see is what thumbnails
 
 Seen from below, the floor turns nearly clear so the figure shows through.
 
-## Planned for 1.0
+## Files and export
+
+| Action | How |
+|---|---|
+| New, Open, Save, Save As | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, or the main menu |
+| Export PNG | Ctrl+E: this view (inside the frame guide) or every saved shot, any width up to what the GPU allows, optional transparent background |
+| Poses and figures | main menu: Import / Export Pose (`.pose`), Import / Export Figure (`.figure`) |
+| Open from a terminal | `mannequin scene.mannequin` |
+
+A scene (`.mannequin`) holds the figure, lights, style, saved shots and the
+camera. Mannequin also saves everything continuously (two seconds after a
+change, and on quit) to `~/.local/share/mannequin/autosave.mannequin`, and
+reopens where you left off. Long jobs, such as exporting many shots, show a
+progress bar.
+
+`MANNEQUIN_TIMING=1 mannequin` prints how long each startup step takes.
+
+## In 1.0
 
 - **Bodies generated in code** from stature and "heads tall" (about 7.5 for an
   adult, 4 to 6 for children), with sliders for age, build, mass, and leg, arm
   and neck length. Presets for adult male, adult female, child, teen, comic hero
-  (male and female)
-  and elderly.
+  (male and female) and elderly. The figure is a classic wooden artist's
+  mannequin.
 - **Posing** with anatomical joint limits, rotation rings, and drag-a-hand or
   drag-a-foot IK. Mirror, undo, and pose presets.
 - **Storyboard camera:** focal length from 18 to 200 mm, shot sizes (close-up
@@ -85,6 +108,7 @@ Seen from below, the floor turns nearly clear so the figure shows through.
   light.
 - **Styles:** shaded, ink outline, shaded + ink, cel.
 - **PNG export** at any size, with a transparent background option.
+- **Files:** scenes, poses and figures as JSON; continuous autosave.
 
 Later: a figure manager (character library, exaggerated proportions, posable
 fingers, several figures per scene, props), then simple clothing.

@@ -119,8 +119,23 @@ Shell::Shell() {
     m_header.pack_start(m_frame);
 
     auto menu = Gio::Menu::create();
-    menu->append("About Mannequin", "app.about");
-    menu->append("Quit", "app.quit");
+    auto file = Gio::Menu::create();
+    file->append("New", "win.new");
+    file->append("Open…", "win.open");
+    file->append("Save", "win.save");
+    file->append("Save As…", "win.save-as");
+    menu->append_section(file);
+    auto io = Gio::Menu::create();
+    io->append("Export PNG…", "win.export-png");
+    io->append("Import Pose…", "win.import-pose");
+    io->append("Export Pose…", "win.export-pose");
+    io->append("Import Figure…", "win.import-figure");
+    io->append("Export Figure…", "win.export-figure");
+    menu->append_section(io);
+    auto app = Gio::Menu::create();
+    app->append("About Mannequin", "app.about");
+    app->append("Quit", "app.quit");
+    menu->append_section(app);
     m_menu.set_icon_name("open-menu-symbolic");
     m_menu.set_menu_model(menu);
     m_menu.set_tooltip_text("Main menu");
@@ -187,6 +202,7 @@ Shell::Shell() {
         if (done) {
             m_history.commit(m_viewport.figure());
             update_undo_buttons();
+            mark_dirty();
         }
         sync_pose_controls();
     });
@@ -214,9 +230,22 @@ Shell::Shell() {
     m_viewport.set_figure(f);
     sync_from_figure();
     on_selection_changed(-1);
+
+    // Continuous autosave: reopen where the last session left off.
+    restore_autosave();
+    update_title();
 }
 
 void Shell::setup_actions() {
+    add_action("new", sigc::mem_fun(*this, &Shell::new_scene));
+    add_action("open", sigc::mem_fun(*this, &Shell::open_scene));
+    add_action("save", [this] { save_scene(false); });
+    add_action("save-as", [this] { save_scene(true); });
+    add_action("export-png", sigc::mem_fun(*this, &Shell::export_png));
+    add_action("import-pose", sigc::mem_fun(*this, &Shell::import_pose));
+    add_action("export-pose", sigc::mem_fun(*this, &Shell::export_pose));
+    add_action("import-figure", sigc::mem_fun(*this, &Shell::import_figure));
+    add_action("export-figure", sigc::mem_fun(*this, &Shell::export_figure));
     add_action("undo", sigc::mem_fun(*this, &Shell::undo));
     add_action("redo", sigc::mem_fun(*this, &Shell::redo));
     add_action("mirror", [this] {
@@ -556,8 +585,7 @@ void Shell::rebuild_strip() {
         recall->set_child(*pic);
         recall->signal_clicked().connect([this, i] {
             const Shot& sh = m_shots[i];
-            for (int k = 0; k < int(std::size(kFrameAspects)); ++k)
-                if (kFrameAspects[k].name == sh.aspect) m_frame_aspect.set_selected(k);
+            select_aspect(sh.aspect);
             m_viewport.set_camera(camera_from_shot(sh));
         });
         auto* row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 2);
@@ -573,6 +601,7 @@ void Shell::rebuild_strip() {
         del->signal_clicked().connect([this, i] {
             m_shots.erase(m_shots.begin() + i);
             m_thumbs.erase(m_thumbs.begin() + i);
+            mark_dirty();
             Glib::signal_idle().connect_once([this] { rebuild_strip(); });
         });
         row->append(*name);
@@ -584,11 +613,10 @@ void Shell::rebuild_strip() {
 }
 
 void Shell::snapshot() {
-    const unsigned i = m_frame_aspect.get_selected();
-    const std::string aspect = i < std::size(kFrameAspects) ? std::string(kFrameAspects[i].name) : "Custom";
-    m_shots.push_back(shot_from_camera(m_viewport.camera(), shot_name(m_next_shot++), aspect));
+    m_shots.push_back(shot_from_camera(m_viewport.camera(), shot_name(m_next_shot++), current_aspect_name()));
     m_thumbs.push_back(m_viewport.render_thumbnail(300));
     rebuild_strip();
+    mark_dirty();
 }
 
 void Shell::apply_shot_preset() {
@@ -623,18 +651,21 @@ void Shell::apply(const Figure& f, const std::string& merge_key) {
     m_history.commit(f, merge_key);
     m_viewport.set_figure(f);
     sync_from_figure();
+    mark_dirty();
 }
 
 void Shell::undo() {
     if (!m_history.undo()) return;
     m_viewport.set_figure(m_history.current());
     sync_from_figure();
+    mark_dirty();
 }
 
 void Shell::redo() {
     if (!m_history.redo()) return;
     m_viewport.set_figure(m_history.current());
     sync_from_figure();
+    mark_dirty();
 }
 
 void Shell::update_undo_buttons() {
@@ -961,6 +992,7 @@ void Shell::rebuild_light_rows() {
 }
 
 void Shell::sync_light_rows() {
+    mark_dirty();
     const auto& lights = m_viewport.lights();
     if (lights.size() != m_light_widgets.size()) return rebuild_light_rows();
     const Vec3 target = m_viewport.light_target();
@@ -992,12 +1024,14 @@ void Shell::apply_lights() {
         l.position.y = std::max(l.position.y, 0.05);
     }
     m_viewport.set_lights(lights, m_ambient ? m_ambient->get_value() : m_viewport.ambient());
+    mark_dirty();
 }
 
 void Shell::apply_light_preset(LightPreset p) {
     const LightRig rig = light_preset(p, m_viewport.light_target(), m_viewport.figure().placement.heading_deg,
                                       m_viewport.stature());
     m_viewport.set_lights(rig.lights, rig.ambient);
+    mark_dirty();
     m_light_sync = true;
     m_ambient->set_value(rig.ambient);
     m_light_sync = false;
@@ -1016,6 +1050,7 @@ void Shell::apply_look() {
     m_line_color.set_sensitive(lines);
     m_tones.set_sensitive(look.style == Style::Cel);
     m_viewport.set_look(look);
+    mark_dirty();
 }
 
 }  // namespace mannequin

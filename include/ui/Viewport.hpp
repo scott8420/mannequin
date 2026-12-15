@@ -113,6 +113,13 @@ public:
     // The current shot rendered off screen, `width` pixels wide, cropped to
     // the frame guide, without overlays. Null if GL isn't ready.
     Glib::RefPtr<Gdk::Texture> render_thumbnail(int width);
+    // `cam` rendered off screen at w x h (clamped to what the GPU allows),
+    // showing what `guide` frames in a view of `view_aspect`. Transparent: no
+    // floor or background, only the figure (and its lines). For PNG export.
+    Glib::RefPtr<Gdk::Texture> render_offscreen(const Camera& cam, double view_aspect, const Rect& guide, int w, int h,
+                                                bool transparent);
+    int max_render_size();
+    double view_aspect() const { return aspect(); }
 
     sigc::signal<void(double)>& signal_focal_changed() { return m_focal_changed; }
     // The user changed the figure in the view. `done` is true when a drag ends
@@ -225,7 +232,9 @@ private:
     unsigned m_ink_fbo = 0, m_ink_color = 0, m_ink_normal = 0, m_ink_depth = 0;
     int m_ink_w = 0, m_ink_h = 0;
     Mat4 m_shadow_mat;
-    int m_shadow_light = -1;           // index into m_lights, -1 for none this frame
+    int m_shadow_light = -1;
+    bool m_transparent = false;        // during a transparent export
+    double m_line_scale = 0;           // ink weight scale during an export, 0 = the view's           // index into m_lights, -1 for none this frame
 
     sigc::signal<void(double)> m_focal_changed;
     sigc::signal<void(bool)> m_edited;
