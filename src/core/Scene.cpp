@@ -1,4 +1,6 @@
 #include "core/Scene.hpp"
+#include "core/Lighting.hpp"
+#include "core/Skeleton.hpp"
 
 namespace mannequin {
 
@@ -9,11 +11,11 @@ Scene default_scene() {
     f.body = preset(Preset::AdultMale);
     s.figures.push_back(f);
 
-    Light key;
-    key.position = {1.5, 2.6, 2.2};   // front left, above head height
-    key.intensity = 1.0;
-    key.casts_shadow = true;
-    s.lights.push_back(key);
+    // A single key light, front left and above head height; it casts the shadow.
+    const double stature = build_rest_skeleton(f.body).landmarks.crown;
+    const LightRig rig = light_preset(LightPreset::Key, light_center(f, stature), f.placement.heading_deg, stature);
+    s.lights = rig.lights;
+    s.ambient = rig.ambient;
     return s;
 }
 

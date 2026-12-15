@@ -32,6 +32,9 @@ constexpr double kClickSlop = 3;        // pixels before a press becomes a drag
 // Colours in linear light (the shaders convert to sRGB at the end).
 double lin(double srgb) { return std::pow(srgb, 2.2); }
 const Vec3 kBackground{0.16, 0.16, 0.18};  // sRGB, the clear colour
+const Vec3 kPaper{0.97, 0.96, 0.93};       // sRGB, the ink style's page
+const Vec3 kPaperLine{0.84, 0.84, 0.86};   // sRGB, its floor grid
+constexpr int kShadowSize = 2048;
 const Vec3 kGround{lin(0.24), lin(0.24), lin(0.26)};
 const Vec3 kGridLine{lin(0.34), lin(0.34), lin(0.37)};
 const Vec3 kWood{lin(0.80), lin(0.64), lin(0.47)};
@@ -194,8 +197,12 @@ Viewport::Viewport() {
     set_focusable(true);
 
     const Scene defaults = default_scene();
-    m_light = defaults.lights.front();
+    m_lights = defaults.lights;
     m_ambient = defaults.ambient;
+    m_look.style = defaults.style;
+    m_look.line_weight = defaults.line_weight;
+    m_look.line_color = defaults.line_color;
+    m_look.tones = defaults.tones;
     m_camera.pitch_deg = 4;
     m_figure = defaults.figures.front();
     rebuild_mesh();
@@ -398,6 +405,67 @@ double Viewport::screen_angle(double x, double y) const {
     return std::atan2(-(y - c[1]), x - c[0]);   // counter-clockwise on screen is positive
 }
 
+// ── Lights and look ─────────────────────────────────────────────────────────
+
+void Viewport::set_lights(const std::vector<Light>& lights, double ambient) {
+    m_lights.assign(lights.begin(), lights.begin() + std::min<std::size_t>(lights.size(), kMaxLights));
+    m_ambient = ambient;
+    queue_render();
+}
+
+void Viewport::set_look(const Look& look) {
+    m_look = look;
+    m_look.tones = std::clamp(m_look.tones, 2, 4);
+    queue_render();
+}
+
+void Viewport::set_show_lights(bool on) {
+    m_show_lights = on;
+    queue_render();
+}
+
+Vec3 Viewport::light_target() const { return light_center(m_figure, stature()); }
+
+// A light handle's place on screen (NDC). A light outside the view is shown
+// at the view's edge, on the line from the figure toward it.
+bool Viewport::light_handle(int i, Vec3& ndc) const {
+    Vec3 aim, p;
+    const bool aim_ok = visible(m_camera, aspect(), light_target(), aim);
+    if (!visible(m_camera, aspect(), m_lights[i].position, p)) {
+        if (!aim_ok) return false;
+        // Behind the camera: aim away from the figure along the light's side.
+        const Vec3 d = m_lights[i].position - light_target();
+        const Vec3 r = m_camera.right(), u = m_camera.up();
+        p = aim + Vec3{dot(d, r), dot(d, u), 0} * 10.0;
+    }
+    constexpr double kEdge = 0.95;
+    const double m = std::max(std::fabs(p.x), std::fabs(p.y));
+    if (m > kEdge) {
+        const Vec3 from = aim_ok ? aim : Vec3{};
+        const Vec3 d = p - from;
+        double t = 1;
+        if (std::fabs(d.x) > 1e-9) t = std::min(t, ((d.x > 0 ? kEdge : -kEdge) - from.x) / d.x);
+        if (std::fabs(d.y) > 1e-9) t = std::min(t, ((d.y > 0 ? kEdge : -kEdge) - from.y) / d.y);
+        p = from + d * std::max(t, 0.0);
+    }
+    ndc = p;
+    return true;
+}
+
+int Viewport::light_at(double x, double y) const {
+    if (!m_show_lights) return -1;
+    int best = -1;
+    double best_d = 14;   // pixels
+    const double w = std::max(1, get_width()), h = std::max(1, get_height());
+    for (int i = 0; i < int(m_lights.size()); ++i) {
+        Vec3 ndc;
+        if (!light_handle(i, ndc)) continue;
+        const double d = std::hypot((ndc.x + 1) * 0.5 * w - x, (1 - ndc.y) * 0.5 * h - y);
+        if (d < best_d) best_d = d, best = i;
+    }
+    return best;
+}
+
 // ── Pose drags ──────────────────────────────────────────────────────────────
 
 void Viewport::setup_pose_drag(Gtk::GestureDrag& drag, double x, double y) {
@@ -408,7 +476,13 @@ void Viewport::setup_pose_drag(Gtk::GestureDrag& drag, double x, double y) {
     m_moved = false;
     m_drag_total = 0;
 
-    // A ring of the selected joint wins over the body under it.
+    // A light handle wins over everything; then a ring of the selected joint.
+    if (const int light = light_at(x, y); light >= 0) {
+        m_pose_drag = PoseDrag::Light;
+        m_drag_light = light;
+        m_drag_light_start = light_angles(light_target(), m_figure.placement.heading_deg, m_lights[light].position);
+        return;
+    }
     if (const int ring = ring_at(x, y); ring >= 0) {
         m_pose_drag = PoseDrag::Ring;
         m_drag_joint = m_selected;
@@ -497,6 +571,19 @@ void Viewport::pose_drag_update(double dx, double dy) {
         m_figure.pose = p;
         break;
     }
+    case PoseDrag::Light: {
+        // Drag sideways to swing round the figure, up and down to raise or lower.
+        if (m_drag_light < 0 || m_drag_light >= int(m_lights.size())) return;
+        LightAngles a = m_drag_light_start;
+        a.azimuth_deg = std::remainder(a.azimuth_deg + dx * 0.4, 360.0);
+        a.elevation_deg = std::clamp(a.elevation_deg - dy * 0.4, -80.0, 88.0);
+        Vec3 pos = light_position(light_target(), m_figure.placement.heading_deg, a);
+        pos.y = std::max(pos.y, 0.05);   // never under the floor
+        m_lights[m_drag_light].position = pos;
+        m_lights_edited.emit();
+        queue_render();
+        return;
+    }
     case PoseDrag::Click:
     case PoseDrag::None: return;
     }
@@ -507,7 +594,7 @@ void Viewport::pose_drag_update(double dx, double dy) {
 void Viewport::pose_drag_end(double, double) {
     if (!m_moved) {
         if (m_pose_drag == PoseDrag::Click) select(-1);
-    } else if (m_pose_drag != PoseDrag::Click && m_pose_drag != PoseDrag::None) {
+    } else if (m_pose_drag != PoseDrag::Click && m_pose_drag != PoseDrag::None && m_pose_drag != PoseDrag::Light) {
         m_edited.emit(true);
     }
     m_pose_drag = PoseDrag::None;
@@ -694,6 +781,32 @@ void Viewport::on_realize() {
     m_body_program = link("body.vert", "body.frag", {"a_pos", "a_normal", "a_joints", "a_weights", "a_pick"});
     m_floor_program = link("floor.vert", "floor.frag", {"a_xz"});
     m_overlay_program = link("overlay.vert", "overlay.frag", {"a_ndc", "a_color"});
+    m_shadow_program = link("body.vert", "shadow.frag", {"a_pos", "a_normal", "a_joints", "a_weights", "a_pick"});
+    m_ink_program = link("ink.vert", "ink.frag", {});
+    glGenVertexArrays(1, &m_ink_vao);
+
+    // The key light's shadow map: a depth texture compared in the shader.
+    glGenTextures(1, &m_shadow_tex);
+    glBindTexture(GL_TEXTURE_2D, m_shadow_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT,
+                 GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glGenFramebuffers(1, &m_shadow_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_shadow_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_shadow_tex, 0);
+    const GLenum none = GL_NONE;
+    glDrawBuffers(1, &none);
+    glReadBuffer(GL_NONE);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glDeleteFramebuffers(1, &m_shadow_fbo);
+        m_shadow_fbo = 0;   // no shadows, everything else still draws
+    }
+    attach_buffers();
 
     glGenVertexArrays(1, &m_body_vao);
     glGenBuffers(1, &m_body_vbo);
@@ -735,7 +848,18 @@ void Viewport::on_unrealize() {
         glDeleteProgram(m_body_program);
         glDeleteProgram(m_floor_program);
         glDeleteProgram(m_overlay_program);
+        glDeleteProgram(m_shadow_program);
+        glDeleteProgram(m_ink_program);
+        glDeleteVertexArrays(1, &m_ink_vao);
+        glDeleteFramebuffers(1, &m_shadow_fbo);
+        glDeleteTextures(1, &m_shadow_tex);
+        glDeleteFramebuffers(1, &m_ink_fbo);
+        const unsigned tex[] = {m_ink_color, m_ink_normal, m_ink_depth};
+        glDeleteTextures(3, tex);
     }
+    m_shadow_program = m_ink_program = m_ink_vao = m_shadow_fbo = m_shadow_tex = 0;
+    m_ink_fbo = m_ink_color = m_ink_normal = m_ink_depth = 0;
+    m_ink_w = m_ink_h = 0;
     m_body_vbo = m_body_ibo = m_box_vbo = m_box_ibo = m_floor_vbo = m_overlay_vbo = 0;
     m_body_vao = m_box_vao = m_floor_vao = m_overlay_vao = 0;
     m_body_program = m_floor_program = m_overlay_program = 0;
@@ -792,9 +916,31 @@ void Viewport::draw_scene(const Mat4& view_proj, const Vec3& eye) {
     glUniformMatrix4fv(glGetUniformLocation(m_body_program, "u_model"), 1, GL_FALSE, model.m);
     glUniformMatrix4fv(glGetUniformLocation(m_body_program, "u_bones[0]"), kJointCount, GL_FALSE, bones[0].m);
     uniform3(m_body_program, "u_eye", eye);
-    uniform3(m_body_program, "u_light_pos", m_light.position);
-    uniform3(m_body_program, "u_light_color", m_light.on ? m_light.color * m_light.intensity : Vec3{});
+    {
+        float pos[3 * kMaxLights] = {}, color[3 * kMaxLights] = {}, soft[kMaxLights] = {};
+        const int n = int(m_lights.size());
+        for (int i = 0; i < n; ++i) {
+            const Light& l = m_lights[i];
+            const Vec3 c = l.on ? l.color * l.intensity : Vec3{};
+            pos[3 * i] = float(l.position.x), pos[3 * i + 1] = float(l.position.y), pos[3 * i + 2] = float(l.position.z);
+            color[3 * i] = float(c.x), color[3 * i + 1] = float(c.y), color[3 * i + 2] = float(c.z);
+            soft[i] = float(l.softness);
+        }
+        glUniform1i(glGetUniformLocation(m_body_program, "u_light_count"), n);
+        glUniform3fv(glGetUniformLocation(m_body_program, "u_light_pos[0]"), kMaxLights, pos);
+        glUniform3fv(glGetUniformLocation(m_body_program, "u_light_color[0]"), kMaxLights, color);
+        glUniform1fv(glGetUniformLocation(m_body_program, "u_light_soft[0]"), kMaxLights, soft);
+    }
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, m_shadow_tex);
+    glUniform1i(glGetUniformLocation(m_body_program, "u_shadow"), 3);
+    glUniform1i(glGetUniformLocation(m_body_program, "u_shadow_light"), m_shadow_light);
+    glUniformMatrix4fv(glGetUniformLocation(m_body_program, "u_shadow_mat"), 1, GL_FALSE, m_shadow_mat.m);
+    glUniform1f(glGetUniformLocation(m_body_program, "u_shadow_texel"), 1.0f / kShadowSize);
     glUniform1f(glGetUniformLocation(m_body_program, "u_ambient"), float(m_ambient));
+    glUniform1i(glGetUniformLocation(m_body_program, "u_style"), int(m_look.style));
+    glUniform1i(glGetUniformLocation(m_body_program, "u_tones"), m_look.tones);
+    uniform3(m_body_program, "u_paper", {lin(kPaper.x), lin(kPaper.y), lin(kPaper.z)});
     uniform3(m_body_program, "u_base", kWood);
     uniform3(m_body_program, "u_accent", kAccent);
     glUniform1f(glGetUniformLocation(m_body_program, "u_selected"), float(m_selected));
@@ -806,20 +952,51 @@ void Viewport::draw_scene(const Mat4& view_proj, const Vec3& eye) {
         glDrawElements(GL_TRIANGLES, m_index_count, GL_UNSIGNED_INT, nullptr);
     }
 
-    // Floor (both sides visible: the camera may dip below it).
+    // Floor (both sides visible: the camera may dip below it, and then it is
+    // nearly clear so the figure shows through from underneath).
+    const bool ink_page = m_look.style == Style::Ink;
+    const Vec3 ground = ink_page ? Vec3{lin(kPaper.x), lin(kPaper.y), lin(kPaper.z)} : kGround;
+    const Vec3 grid_line = ink_page ? Vec3{lin(kPaperLine.x), lin(kPaperLine.y), lin(kPaperLine.z)} : kGridLine;
+    const Vec3 back = ink_page ? kPaper : kBackground;
+    const bool below = eye.y < 0;
     glDisable(GL_CULL_FACE);
+    if (below) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+    }
     glEnable(GL_POLYGON_OFFSET_FILL);   // the soles sit exactly on y = 0: keep them in front
     glPolygonOffset(1.0f, 1.0f);
     glUseProgram(m_floor_program);
     glUniformMatrix4fv(glGetUniformLocation(m_floor_program, "u_view_proj"), 1, GL_FALSE, view_proj.m);
     glUniform1f(glGetUniformLocation(m_floor_program, "u_size"), 40.0f);
     uniform3(m_floor_program, "u_eye", eye);
-    uniform3(m_floor_program, "u_ground", kGround);
-    uniform3(m_floor_program, "u_line", m_overlays.grid ? kGridLine : kGround);
-    uniform3(m_floor_program, "u_background", {lin(kBackground.x), lin(kBackground.y), lin(kBackground.z)});
+    uniform3(m_floor_program, "u_ground", ground);
+    uniform3(m_floor_program, "u_line", m_overlays.grid ? grid_line : ground);
+    uniform3(m_floor_program, "u_background", {lin(back.x), lin(back.y), lin(back.z)});
+    glUniform1f(glGetUniformLocation(m_floor_program, "u_alpha"), below ? 0.15f : 1.0f);
+    {
+        // The key's shadow on the floor, as dark as the key is strong against the rest.
+        const bool on = m_shadow_light >= 0 && m_lights[m_shadow_light].position.y > 0;
+        double rest = m_ambient;
+        for (const Light& l : m_lights)
+            if (l.on) rest += l.intensity;
+        const double key = on ? m_lights[m_shadow_light].intensity : 0;
+        glUniform1i(glGetUniformLocation(m_floor_program, "u_shadow_on"), on ? 1 : 0);
+        glUniform1i(glGetUniformLocation(m_floor_program, "u_shadow"), 3);
+        glUniformMatrix4fv(glGetUniformLocation(m_floor_program, "u_shadow_mat"), 1, GL_FALSE, m_shadow_mat.m);
+        glUniform1f(glGetUniformLocation(m_floor_program, "u_shadow_texel"), 1.0f / kShadowSize);
+        glUniform1f(glGetUniformLocation(m_floor_program, "u_shadow_soft"), on ? float(m_lights[m_shadow_light].softness) : 0.f);
+        glUniform1f(glGetUniformLocation(m_floor_program, "u_shadow_strength"),
+                    float(std::clamp(0.7 * key / std::max(rest, 1e-6), 0.0, 0.6)));
+    }
     glBindVertexArray(m_floor_vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glDisable(GL_POLYGON_OFFSET_FILL);
+    if (below) {
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+    }
     glBindVertexArray(0);
     glUseProgram(0);
 }
@@ -930,17 +1107,163 @@ void Viewport::build_overlays(std::vector<float>& v, const WorldPose& wp) {
     auto inset = [&](double k) { return Rect{fr.x0 * k, fr.y0 * k, fr.x1 * k, fr.y1 * k}; };
     if (m_overlays.action_safe) ob.rect_outline(inset(kActionSafe), 0.6, kGuideLine);
     if (m_overlays.title_safe) ob.rect_outline(inset(kTitleSafe), 0.6, kGuideLine);
+
+    // Light handles (on the Light page): a square in the light's colour, a
+    // line to where it aims; the shadow-casting key is larger.
+    if (m_show_lights) {
+        Vec3 aim;
+        const bool aim_ok = visible(m_camera, a, light_target(), aim);
+        for (int i = 0; i < int(m_lights.size()); ++i) {
+            const Light& l = m_lights[i];
+            Vec3 p;
+            if (!light_handle(i, p)) continue;
+            const Vec3 c = l.color;
+            const float alpha = l.on ? 1.0f : 0.35f;
+            if (aim_ok) ob.line(p, aim, 0.6, Rgba{float(c.x), float(c.y), float(c.z), 0.35f * alpha});
+            const double size = l.casts_shadow ? 8 : 6;
+            ob.marker(p, size + 1.5, Rgba{0, 0, 0, 0.8f * alpha});
+            ob.marker(p, size, Rgba{float(c.x), float(c.y), float(c.z), alpha});
+        }
+    }
+}
+
+// ── Frames: shadow map, scene, ink ──────────────────────────────────────────
+
+void Viewport::draw_shadow_map() {
+    m_shadow_light = -1;
+    if (!m_shadow_fbo || !m_shadow_program) return;
+    for (int i = 0; i < int(m_lights.size()); ++i)
+        if (m_lights[i].on && m_lights[i].casts_shadow && m_lights[i].intensity > 0) {
+            m_shadow_light = i;
+            break;
+        }
+    if (m_shadow_light < 0) return;
+    const double S = stature();
+    m_shadow_mat = shadow_matrix(m_lights[m_shadow_light].position, light_target(), 0.75 * S);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, m_shadow_fbo);
+    glViewport(0, 0, kShadowSize, kShadowSize);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_FRONT);               // back faces only: no acne on lit surfaces
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.5f, 2.0f);
+    const WorldPose wp = forward_kinematics(m_skeleton, m_figure.pose);
+    const auto bones = skinning_matrices(m_skeleton, wp);
+    const Mat4 model = m_figure.placement.matrix();
+    glUseProgram(m_shadow_program);
+    glUniformMatrix4fv(glGetUniformLocation(m_shadow_program, "u_view_proj"), 1, GL_FALSE, m_shadow_mat.m);
+    glUniformMatrix4fv(glGetUniformLocation(m_shadow_program, "u_model"), 1, GL_FALSE, model.m);
+    glUniformMatrix4fv(glGetUniformLocation(m_shadow_program, "u_bones[0]"), kJointCount, GL_FALSE, bones[0].m);
+    if (m_overlays.boxes) {
+        glBindVertexArray(m_box_vao);
+        glDrawElements(GL_TRIANGLES, m_box_index_count, GL_UNSIGNED_INT, nullptr);
+    } else {
+        glBindVertexArray(m_body_vao);
+        glDrawElements(GL_TRIANGLES, m_index_count, GL_UNSIGNED_INT, nullptr);
+    }
+    glBindVertexArray(0);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glCullFace(GL_BACK);
+}
+
+bool Viewport::ensure_ink_targets(int w, int h) {
+    if (m_ink_fbo && m_ink_w == w && m_ink_h == h) return true;
+    if (!m_ink_fbo) {
+        glGenFramebuffers(1, &m_ink_fbo);
+        glGenTextures(1, &m_ink_color);
+        glGenTextures(1, &m_ink_normal);
+        glGenTextures(1, &m_ink_depth);
+    }
+    auto setup = [](unsigned tex, GLenum internal, GLenum format, GLenum type, int w, int h) {
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, internal, w, h, 0, format, type, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    };
+    setup(m_ink_color, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h);
+    setup(m_ink_normal, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h);
+    setup(m_ink_depth, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ink_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_ink_color, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, m_ink_normal, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_ink_depth, 0);
+    m_ink_w = w;
+    m_ink_h = h;
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        m_ink_w = m_ink_h = 0;
+        return false;
+    }
+    return true;
+}
+
+void Viewport::render_image(unsigned target, int w, int h, const Mat4& view_proj, const Vec3& eye, double near_m,
+                            double far_m, bool ortho) {
+    draw_shadow_map();
+
+    const Vec3 back = m_look.style == Style::Ink ? kPaper : kBackground;
+    const bool ink = m_look.style != Style::Shaded && m_ink_program && ensure_ink_targets(w, h);
+    if (ink) {
+        glBindFramebuffer(GL_FRAMEBUFFER, m_ink_fbo);
+        const GLenum bufs[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+        glDrawBuffers(2, bufs);
+        glViewport(0, 0, w, h);
+        const float c0[] = {float(back.x), float(back.y), float(back.z), 1.0f}, c1[] = {0.5f, 1.0f, 0.5f, 0.0f};
+        glClearBufferfv(GL_COLOR, 0, c0);
+        glClearBufferfv(GL_COLOR, 1, c1);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        draw_scene(view_proj, eye);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        glViewport(0, 0, w, h);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glUseProgram(m_ink_program);
+        const unsigned tex[] = {m_ink_color, m_ink_normal, m_ink_depth};
+        const char* names[] = {"u_color", "u_normal", "u_depth"};
+        for (int i = 0; i < 3; ++i) {
+            glActiveTexture(GL_TEXTURE0 + i);
+            glBindTexture(GL_TEXTURE_2D, tex[i]);
+            glUniform1i(glGetUniformLocation(m_ink_program, names[i]), i);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        const double scale = double(h) / std::max(1, get_height());   // lines keep their look in thumbnails and HiDPI
+        glUniform2f(glGetUniformLocation(m_ink_program, "u_texel"), 1.0f / w, 1.0f / h);
+        glUniform1f(glGetUniformLocation(m_ink_program, "u_weight"), float(m_look.line_weight * std::max(scale, 0.5)));
+        const Vec3& lc = m_look.line_color;
+        glUniform3f(glGetUniformLocation(m_ink_program, "u_line"), float(lc.x), float(lc.y), float(lc.z));
+        glUniform1f(glGetUniformLocation(m_ink_program, "u_near"), float(near_m));
+        glUniform1f(glGetUniformLocation(m_ink_program, "u_far"), float(far_m));
+        glUniform1i(glGetUniformLocation(m_ink_program, "u_ortho"), ortho ? 1 : 0);
+        glUniform1i(glGetUniformLocation(m_ink_program, "u_on"), 1);
+        glBindVertexArray(m_ink_vao);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindVertexArray(0);
+        glUseProgram(0);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        glViewport(0, 0, w, h);
+        glClearColor(float(back.x), float(back.y), float(back.z), 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        draw_scene(view_proj, eye);
+    }
 }
 
 bool Viewport::on_render(const Glib::RefPtr<Gdk::GLContext>&) {
+    GLint target = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
     glClearColor(float(kBackground.x), float(kBackground.y), float(kBackground.z), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (!m_body_program || !m_floor_program || !m_overlay_program) return true;
     if (m_mesh_dirty) upload_mesh();
-    // Every frame: a thumbnail render leaves its own viewport behind.
-    glViewport(0, 0, std::max(1, get_width()) * get_scale_factor(), std::max(1, get_height()) * get_scale_factor());
-
-    draw_scene(m_camera.projection(aspect()) * m_camera.view(), m_camera.eye());
+    const int w = std::max(1, get_width()) * get_scale_factor(), h = std::max(1, get_height()) * get_scale_factor();
+    render_image(unsigned(target), w, h, m_camera.projection(aspect()) * m_camera.view(), m_camera.eye(), 0.05, 200.0,
+                 m_camera.ortho());
+    glBindFramebuffer(GL_FRAMEBUFFER, unsigned(target));
+    glViewport(0, 0, w, h);
 
     std::vector<float> v;
     build_overlays(v, forward_kinematics(m_skeleton, m_figure.pose));
@@ -997,10 +1320,9 @@ Glib::RefPtr<Gdk::Texture> Viewport::render_thumbnail(int width) {
 
     Glib::RefPtr<Gdk::Texture> tex;
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
-        glViewport(0, 0, w, h);
-        glClearColor(float(kBackground.x), float(kBackground.y), float(kBackground.z), 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        draw_scene(crop_matrix(fr) * m_camera.projection(aspect()) * m_camera.view(), m_camera.eye());
+        render_image(fbo, w, h, crop_matrix(fr) * m_camera.projection(aspect()) * m_camera.view(), m_camera.eye(), 0.05,
+                     200.0, m_camera.ortho());
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         std::vector<unsigned char> px(std::size_t(w) * h * 4), flipped(px.size());
         glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         for (int row = 0; row < h; ++row)   // GL rows run bottom-up

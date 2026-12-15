@@ -21,15 +21,17 @@
 #include <gtkmm/checkbutton.h>
 #include <gtkmm/overlay.h>
 #include <gtkmm/togglebutton.h>
+#include <gtkmm/colordialogbutton.h>
 
 #include <array>
 #include <string>
 #include <vector>
 
 // Shell -- the main window: header bar (undo/redo, lens, frame, menu), a
-// sidebar with two pages, Body (preset, sliders, proportion readout) and Pose
-// (pose presets, selected joint's angles, resets, mirror, joint list), and
-// the viewport. Owns the undo history of the figure.
+// sidebar with pages Pose (pose presets, selected joint's angles, resets,
+// mirror, joint list), Body (preset, sliders, proportion readout), Camera
+// (shots, views, frame guides, overlays) and Light (lights, style), and the
+// viewport. Owns the undo history of the figure.
 namespace mannequin {
 
 class Shell : public Gtk::ApplicationWindow {
@@ -46,6 +48,12 @@ private:
     Gtk::Widget& build_pose_page();
     Gtk::Widget& build_camera_page();
     Gtk::Widget& build_shot_strip();
+    Gtk::Widget& build_light_page();
+    void rebuild_light_rows();     // one block per light, from the viewport's lights
+    void sync_light_rows();        // angles after a drag in the view
+    void apply_lights();           // widgets -> viewport
+    void apply_look();
+    void apply_light_preset(LightPreset p);
     void apply_shot_preset();
     void apply_overlays();
     void snapshot();
@@ -98,6 +106,22 @@ private:
     Gtk::SpinButton m_custom_ratio;
     Gtk::CheckButton m_thirds, m_action_safe, m_title_safe, m_horizon, m_vanishing, m_grid, m_ruler, m_landmarks, m_boxes;
     Gtk::ToggleButton m_measure;
+
+    // Light page.
+    struct LightRow {
+        Gtk::CheckButton* on = nullptr;
+        Gtk::ColorDialogButton* color = nullptr;
+        Glib::RefPtr<Gtk::Adjustment> intensity, softness, azimuth, elevation;
+    };
+    Glib::RefPtr<Gtk::Adjustment> m_ambient;
+    Gtk::Box m_light_rows{Gtk::Orientation::VERTICAL, 10};
+    std::vector<LightRow> m_light_widgets;
+    Gtk::Button m_add_light;
+    Gtk::DropDown m_style;
+    Gtk::SpinButton m_line_weight, m_tones;
+    Gtk::ColorDialogButton m_line_color;
+    bool m_light_sync = false;
+    Gtk::ScrolledWindow* m_light_scroll = nullptr;
 
     // View column: viewport with readouts, shot strip.
     Gtk::Box m_view_column{Gtk::Orientation::VERTICAL, 0};

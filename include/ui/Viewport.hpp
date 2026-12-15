@@ -3,6 +3,7 @@
 #include "core/Camera.hpp"
 #include "core/Edit.hpp"
 #include "core/IK.hpp"
+#include "core/Lighting.hpp"
 #include "core/Mesh.hpp"
 #include "core/Pose.hpp"
 #include "core/Scene.hpp"
@@ -17,7 +18,7 @@
 #include <array>
 #include <optional>
 
-// Viewport -- the GL view: the skinned mannequin on a floor, one light, an
+// Viewport -- the GL view: the skinned mannequin on a floor, up to four lights, an
 // orbit camera with a real lens, and posing.
 //
 // Posing (left button):
@@ -91,6 +92,24 @@ public:
     void set_measuring(bool on);
     bool measuring() const { return m_measuring; }
 
+    // Lights (up to kMaxLights; the first that casts_shadow is the key) and
+    // the render style. While light handles show, dragging one swings that
+    // light around the figure (signal_lights_edited).
+    struct Look {
+        Style style = Style::Shaded;
+        double line_weight = 1.5;           // pixels at 1x
+        Vec3 line_color{0.08, 0.08, 0.10};  // sRGB
+        int tones = 3;
+    };
+    const std::vector<Light>& lights() const { return m_lights; }
+    double ambient() const { return m_ambient; }
+    void set_lights(const std::vector<Light>& lights, double ambient);
+    const Look& look() const { return m_look; }
+    void set_look(const Look& look);
+    void set_show_lights(bool on);
+    Vec3 light_target() const;          // where lights aim: mid figure
+    double stature() const { return m_skeleton.landmarks.crown; }
+
     // The current shot rendered off screen, `width` pixels wide, cropped to
     // the frame guide, without overlays. Null if GL isn't ready.
     Glib::RefPtr<Gdk::Texture> render_thumbnail(int width);
@@ -107,6 +126,7 @@ public:
     sigc::signal<void(const std::string&)>& signal_measured() { return m_measured; }
     // A one-line camera readout ("50 mm, camera 1.62 m, tilt -4 deg") when it changes.
     sigc::signal<void(const std::string&)>& signal_camera_info() { return m_camera_info; }
+    sigc::signal<void()>& signal_lights_edited() { return m_lights_edited; }
 
 protected:
     void on_realize() override;
@@ -115,7 +135,7 @@ protected:
 
 private:
     enum class CameraDrag { None, Orbit, Pan, Dolly };
-    enum class PoseDrag { None, Click, Ring, Swing, IK, Move, Lift };
+    enum class PoseDrag { None, Click, Ring, Swing, IK, Move, Lift, Light };
 
     struct Ring {
         Vec3 axis_figure;   // what rotate_joint takes
@@ -126,6 +146,13 @@ private:
 
     void rebuild_mesh();
     void draw_scene(const Mat4& view_proj, const Vec3& eye);
+    // Shadow map, scene and ink pass into `target` (w x h pixels).
+    void render_image(unsigned target, int w, int h, const Mat4& view_proj, const Vec3& eye, double near_m,
+                      double far_m, bool ortho);
+    void draw_shadow_map();
+    bool ensure_ink_targets(int w, int h);
+    int light_at(double x, double y) const;
+    bool light_handle(int i, Vec3& ndc) const;    // light handle under the pointer, -1 for none
     void build_overlays(std::vector<float>& v, const WorldPose& wp);
     void measure_click(double x, double y);
     void select(int joint);         // from a click: emits signal_selection_changed
@@ -150,8 +177,12 @@ private:
     Skeleton m_skeleton;
     Mesh m_mesh;
     Camera m_camera;
-    Light m_light;
+    std::vector<Light> m_lights;
     double m_ambient = 0.25;
+    Look m_look;
+    bool m_show_lights = false;
+    int m_drag_light = -1;
+    LightAngles m_drag_light_start;
     bool m_framed = false;
     Overlays m_overlays;
     Mesh m_box_mesh;
@@ -189,6 +220,12 @@ private:
     unsigned m_overlay_vao = 0, m_overlay_vbo = 0;
     int m_index_count = 0;
     bool m_mesh_dirty = true;
+    unsigned m_shadow_program = 0, m_ink_program = 0, m_ink_vao = 0;
+    unsigned m_shadow_fbo = 0, m_shadow_tex = 0;
+    unsigned m_ink_fbo = 0, m_ink_color = 0, m_ink_normal = 0, m_ink_depth = 0;
+    int m_ink_w = 0, m_ink_h = 0;
+    Mat4 m_shadow_mat;
+    int m_shadow_light = -1;           // index into m_lights, -1 for none this frame
 
     sigc::signal<void(double)> m_focal_changed;
     sigc::signal<void(bool)> m_edited;
@@ -199,6 +236,7 @@ private:
     sigc::signal<void(bool)> m_measuring_changed;
     sigc::signal<void(const std::string&)> m_measured;
     sigc::signal<void(const std::string&)> m_camera_info;
+    sigc::signal<void()> m_lights_edited;
 };
 
 }  // namespace mannequin

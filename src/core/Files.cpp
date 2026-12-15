@@ -2,6 +2,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 
@@ -171,6 +173,9 @@ std::string scene_to_json(const Scene& scene) {
     j["shots"] = json::array();
     for (const Shot& s : scene.shots) j["shots"].push_back(shot_json(s));
     j["style"] = kStyleNames[static_cast<int>(scene.style)];
+    j["line_weight"] = scene.line_weight;
+    j["line_color"] = vec(scene.line_color);
+    j["tones"] = scene.tones;
     j["ambient"] = scene.ambient;
     return j.dump(2);
 }
@@ -193,6 +198,11 @@ Scene scene_from_json(std::string_view text) {
     scene.shots = list_from<Shot>(j, "shots", shot_from);
     std::string style;
     get(j, "style", style);
+    get(j, "line_weight", scene.line_weight);
+    get(j, "line_color", scene.line_color);
+    double tones = scene.tones;
+    get(j, "tones", tones);
+    scene.tones = std::clamp(static_cast<int>(std::lround(tones)), 2, 4);
     for (int i = 0; i < 4; ++i)
         if (style == kStyleNames[i]) scene.style = static_cast<Style>(i);
     get(j, "ambient", scene.ambient);

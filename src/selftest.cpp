@@ -10,6 +10,7 @@
 #include "core/Scene.hpp"
 #include "core/Skeleton.hpp"
 #include "core/Storyboard.hpp"
+#include "core/Lighting.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -373,6 +374,9 @@ static void check_files() {
     sc.shots.push_back({"1A", {0.5, 0.4, 3}, {0, 1.2, 0}, 24, 12, 0, "2.39:1"});
     sc.style = Style::Cel;
     sc.ambient = 0.15;
+    sc.line_weight = 2.5;
+    sc.line_color = {0.2, 0.3, 0.9};
+    sc.tones = 4;
     const Scene sc2 = scene_from_json(scene_to_json(sc));
     CHECK(sc2.figures.size() == 2 && sc2.lights.size() == 2 && sc2.shots.size() == 1, "scene round trip: counts");
     if (sc2.figures.size() == 2 && sc2.lights.size() == 2 && sc2.shots.size() == 1) {
@@ -385,6 +389,8 @@ static void check_files() {
         CHECK(sh.name == "1A" && sh.focal_mm == 24 && sh.roll_deg == 12 && sh.aspect == "2.39:1" && near3(sh.eye, {0.5, 0.4, 3}, 0),
               "scene round trip: shot");
         CHECK(sc2.style == Style::Cel && sc2.ambient == 0.15, "scene round trip: style");
+        CHECK(sc2.line_weight == 2.5 && near3(sc2.line_color, {0.2, 0.3, 0.9}, 1e-12) && sc2.tones == 4,
+              "scene round trip: ink settings");
     }
 
     // Through a real file.
@@ -820,6 +826,96 @@ static void check_storyboard() {
     }
 }
 
+// ── M5: lights and styles ───────────────────────────────────────────────────
+static void check_lighting() {
+    // Angles <-> positions round trip, for any facing.
+    for (double facing : {0.0, 90.0, -135.0})
+        for (double az : {-170.0, -40.0, 0.0, 55.0, 150.0})
+            for (double el : {-30.0, 0.0, 35.0, 80.0}) {
+                const Vec3 c{0.3, 0.9, -0.2};
+                const Vec3 p = light_position(c, facing, {az, el, 2.5});
+                const LightAngles a = light_angles(c, facing, p);
+                CHECK(near(a.azimuth_deg, az, 1e-9) && near(a.elevation_deg, el, 1e-9) && near(a.distance, 2.5, 1e-9),
+                      "light angles round trip (facing %g, az %g, el %g)", facing, az, el);
+            }
+    // Azimuth 0 is in front of the figure, +90 on its left (+x when facing +z).
+    CHECK(near3(light_position({}, 0, {0, 0, 2}), {0, 0, 2}, 1e-12), "light in front");
+    CHECK(near3(light_position({}, 0, {90, 0, 2}), {2, 0, 0}, 1e-12), "light on the figure's left");
+    CHECK(near3(light_position({}, 90, {0, 0, 2}), {2, 0, 0}, 1e-12), "light follows the facing");
+    CHECK(light_position({}, 0, {0, 90, 2}).y > 1.999, "light overhead");
+
+    // Presets: 1 to 4 lights, only the first casts the shadow, all above the floor.
+    const Figure f = default_scene().figures.front();
+    const double S = build_rest_skeleton(f.body).landmarks.crown;
+    const Vec3 c = light_center(f, S);
+    CHECK(near(c.y, 0.55 * S, 1e-12), "light center at mid figure");
+    for (LightPreset p : kLightPresets) {
+        const LightRig rig = light_preset(p, c, 30, S);
+        bool ok = !rig.lights.empty() && int(rig.lights.size()) <= kMaxLights && rig.ambient > 0 && rig.ambient < 0.5;
+        for (std::size_t i = 0; i < rig.lights.size(); ++i) {
+            const Light& l = rig.lights[i];
+            ok = ok && l.casts_shadow == (i == 0) && l.position.y > 0.05 && l.intensity > 0 && l.on;
+        }
+        CHECK(ok, "light preset %s", std::string(light_preset_name(p)).c_str());
+    }
+    {
+        // Rembrandt keys from high on the side; rim lights stand behind; the footlight is below centre.
+        const auto front = [&](const Light& l) { return light_angles(c, 30, l.position); };
+        const LightRig rem = light_preset(LightPreset::Rembrandt, c, 30, S);
+        CHECK(front(rem.lights[0]).elevation_deg > 30 && std::fabs(front(rem.lights[0]).azimuth_deg) > 30, "Rembrandt key");
+        const LightRig rim = light_preset(LightPreset::Rim, c, 30, S);
+        CHECK(std::fabs(front(rim.lights[0]).azimuth_deg) > 120 && std::fabs(front(rim.lights[1]).azimuth_deg) > 120,
+              "rim lights behind");
+        const LightRig below = light_preset(LightPreset::Below, c, 30, S);
+        CHECK(front(below.lights[0]).elevation_deg < -10, "footlight below");
+        CHECK(default_scene().lights.size() == 1 && default_scene().lights[0].casts_shadow, "default scene: one key light");
+    }
+
+    // Shadow camera: the whole figure (inside the radius) lands in the map,
+    // between near and far, and nearer points get smaller depth.
+    {
+        const Vec3 light = light_position(c, 0, {40, 35, 3});
+        const Mat4 m = shadow_matrix(light, c, 0.6 * S);
+        auto clip = [&](const Vec3& p) {
+            const float* a = m.m;
+            const double x = a[0] * p.x + a[4] * p.y + a[8] * p.z + a[12], y = a[1] * p.x + a[5] * p.y + a[9] * p.z + a[13];
+            const double z = a[2] * p.x + a[6] * p.y + a[10] * p.z + a[14], w = a[3] * p.x + a[7] * p.y + a[11] * p.z + a[15];
+            return Vec3{x / w, y / w, z / w};
+        };
+        bool inside = true;
+        for (double dx : {-1.0, 1.0})
+            for (double dy : {-1.0, 1.0})
+                for (double dz : {-1.0, 1.0}) {
+                    const Vec3 q = clip(c + Vec3{dx, dy, dz} * (0.6 * S / std::sqrt(3.0)));
+                    inside = inside && std::fabs(q.x) <= 1 && std::fabs(q.y) <= 1 && q.z > -1 && q.z < 1;
+                }
+        CHECK(inside, "shadow camera holds the figure");
+        CHECK(near(clip(c).x, 0, 1e-6) && near(clip(c).y, 0, 1e-6), "shadow camera aims at the figure");
+        const Vec3 toward = normalize(light - c);
+        CHECK(clip(c + toward * 0.3).z < clip(c).z && clip(c).z < clip(c - toward * 0.3).z, "shadow depth order");
+        const Mat4 top = shadow_matrix(c + Vec3{0, 4, 0}, c, 1.0);   // straight down still works
+        bool finite = true;
+        for (float v : top.m) finite = finite && std::isfinite(v);
+        CHECK(finite, "shadow camera from overhead");
+    }
+
+    // Cel tones: steps, monotonic, never black, full light is 1.
+    for (int tones : {2, 3, 4}) {
+        std::set<double> levels;
+        double prev = 0;
+        bool mono = true;
+        for (int i = 0; i <= 200; ++i) {
+            const double t = cel_tone(i / 200.0, tones);
+            mono = mono && t >= prev;
+            prev = t;
+            levels.insert(t);
+        }
+        CHECK(mono && int(levels.size()) == tones, "cel %d tones: %zu levels", tones, levels.size());
+        CHECK(near(cel_tone(1.0, tones), 1.0, 1e-12) && cel_tone(0, tones) > 0.2 && cel_tone(5, tones) == 1.0, "cel range");
+    }
+    CHECK(cel_tone(0.5, 1) == cel_tone(0.5, 2) && cel_tone(0.5, 9) == cel_tone(0.5, 4), "cel tones clamp to 2..4");
+}
+
 int main() {
     // Every preset: structure, symmetry, order, stature and head height exact.
     for (Preset p : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale, Preset::HeroFemale,
@@ -940,6 +1036,9 @@ int main() {
 
     // M4: storyboard camera.
     check_storyboard();
+
+    // M5: lights and styles.
+    check_lighting();
 
     std::printf("selftest: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

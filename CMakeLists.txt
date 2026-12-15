@@ -24,6 +24,7 @@ add_library(mannequin_core STATIC
     src/core/Camera.cpp
     src/core/Edit.cpp
     src/core/Storyboard.cpp
+    src/core/Lighting.cpp
 )
 target_include_directories(mannequin_core PUBLIC include)
 target_link_libraries(mannequin_core PRIVATE nlohmann_json::nlohmann_json)
@@ -59,6 +60,9 @@ if(GTKMM_FOUND AND ADW_FOUND AND EPOXY_FOUND AND GLIB_COMPILE_RESOURCES)
                 ${CMAKE_CURRENT_SOURCE_DIR}/shaders/floor.frag
                 ${CMAKE_CURRENT_SOURCE_DIR}/shaders/overlay.vert
                 ${CMAKE_CURRENT_SOURCE_DIR}/shaders/overlay.frag
+                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.frag
+                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ink.vert
+                ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ink.frag
         VERBATIM)
     enable_language(C)
 

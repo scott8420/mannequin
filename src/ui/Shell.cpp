@@ -10,7 +10,13 @@
 #include <gtkmm/stringlist.h>
 #include <gtkmm/picture.h>
 #include <gtkmm/frame.h>
+#include <gtkmm/colordialog.h>
+#include <gtkmm/flowbox.h>
+#include <gtkmm/eventcontrollerscroll.h>
+#include <gtkmm/cssprovider.h>
+#include <gtkmm/stylecontext.h>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 
@@ -124,8 +130,21 @@ Shell::Shell() {
     m_stack.add(build_pose_page(), "pose", "Pose");
     m_stack.add(build_body_page(), "body", "Body");
     m_stack.add(build_camera_page(), "camera", "Camera");
+    m_stack.add(build_light_page(), "light", "Light");
+    // Light handles show in the view while the Light page is open.
+    m_stack.property_visible_child_name().signal_changed().connect(
+        [this] { m_viewport.set_show_lights(m_stack.get_visible_child_name() == "light"); });
     m_switcher.set_stack(m_stack);
-    m_switcher.set_halign(Gtk::Align::CENTER);
+    // Adwaita gives switcher buttons a 100 px minimum; four of them would
+    // widen the sidebar.
+    {
+        auto css = Gtk::CssProvider::create();
+        css->load_from_data(".page-switcher button { min-width: 0; padding-left: 6px; padding-right: 6px; }");
+        Gtk::StyleContext::add_provider_for_display(Gdk::Display::get_default(), css,
+                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        m_switcher.add_css_class("page-switcher");
+    }
+    m_switcher.set_halign(Gtk::Align::FILL);
     m_switcher.set_margin(8);
     m_side.append(m_switcher);
     m_stack.set_vexpand(true);
@@ -173,6 +192,7 @@ Shell::Shell() {
         apply_shot_preset();
     });
     m_viewport.signal_snapshot().connect(sigc::mem_fun(*this, &Shell::snapshot));
+    m_viewport.signal_lights_edited().connect(sigc::mem_fun(*this, &Shell::sync_light_rows));
     m_viewport.signal_measuring().connect([this](bool on) {
         if (m_measure.get_active() != on) m_measure.set_active(on);
     });
@@ -715,6 +735,282 @@ void Shell::apply_pose_preset(int index) {
     Figure f = m_history.current();
     f.pose = pose_preset(m_viewport.skeleton(), m_viewport.mesh(), kPosePresets[index]);
     apply(f);
+}
+
+// ── Light page ──────────────────────────────────────────────────────────────
+
+namespace {
+// Light colours are linear in the scene; the colour buttons show sRGB.
+Gdk::RGBA to_rgba(const Vec3& linear) {
+    auto e = [](double v) { return std::pow(std::clamp(v, 0.0, 1.0), 1 / 2.2); };
+    Gdk::RGBA c;
+    c.set_rgba(e(linear.x), e(linear.y), e(linear.z), 1);
+    return c;
+}
+Vec3 from_rgba(const Gdk::RGBA& c) {
+    return {std::pow(c.get_red(), 2.2), std::pow(c.get_green(), 2.2), std::pow(c.get_blue(), 2.2)};
+}
+// Scrolling the page over a slider scrolls the page; it never moves the slider.
+void scroll_page_not_slider(Gtk::Widget& w, Gtk::ScrolledWindow* page) {
+    auto sc = Gtk::EventControllerScroll::create();
+    sc->set_flags(Gtk::EventControllerScroll::Flags::VERTICAL | Gtk::EventControllerScroll::Flags::HORIZONTAL);
+    sc->set_propagation_phase(Gtk::PropagationPhase::CAPTURE);
+    sc->signal_scroll().connect(
+        [page, c = sc.get()](double, double dy) {
+            if (page) {
+                auto adj = page->get_vadjustment();
+                const double step = c->get_unit() == Gdk::ScrollUnit::WHEEL ? 48 : 1;
+                adj->set_value(std::clamp(adj->get_value() + dy * step, adj->get_lower(),
+                                          adj->get_upper() - adj->get_page_size()));
+            }
+            return true;
+        },
+        false);
+    w.add_controller(sc);
+}
+}  // namespace
+
+Gtk::Widget& Shell::build_light_page() {
+    auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 12);
+    box->set_margin(12);
+
+    box->append(heading("Presets"));
+    auto* presets = Gtk::make_managed<Gtk::FlowBox>();
+    presets->set_selection_mode(Gtk::SelectionMode::NONE);
+    presets->set_max_children_per_line(2);
+    presets->set_min_children_per_line(2);
+    presets->set_homogeneous(true);
+    presets->set_column_spacing(4);
+    presets->set_row_spacing(4);
+    for (LightPreset p : kLightPresets) {
+        auto* b = Gtk::make_managed<Gtk::Button>(std::string(light_preset_name(p)));
+        b->signal_clicked().connect([this, p] { apply_light_preset(p); });
+        presets->append(*b);
+    }
+    box->append(*presets);
+
+    // Ambient fill.
+    auto* amb_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    auto* amb_label = Gtk::make_managed<Gtk::Label>("Ambient");
+    amb_label->add_css_class("caption");
+    m_ambient = Gtk::Adjustment::create(m_viewport.ambient(), 0, 1, 0.01, 0.1, 0);
+    auto* amb = Gtk::make_managed<Gtk::Scale>(m_ambient, Gtk::Orientation::HORIZONTAL);
+    amb->set_hexpand(true);
+    amb->set_draw_value(true);
+    amb->set_digits(2);
+    amb->set_value_pos(Gtk::PositionType::RIGHT);
+    m_ambient->signal_value_changed().connect([this] { if (!m_light_sync) apply_lights(); });
+    m_light_scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
+    scroll_page_not_slider(*amb, m_light_scroll);
+    amb_row->append(*amb_label);
+    amb_row->append(*amb);
+    box->append(*amb_row);
+
+    auto* lights_head = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    auto& lh = heading("Lights");
+    lh.set_hexpand(true);
+    lights_head->append(lh);
+    m_add_light.set_icon_name("list-add-symbolic");
+    m_add_light.set_tooltip_text("Add a light (up to four)");
+    m_add_light.add_css_class("flat");
+    m_add_light.signal_clicked().connect([this] {
+        auto lights = m_viewport.lights();
+        if (int(lights.size()) >= kMaxLights) return;
+        Light l;
+        l.position = light_position(m_viewport.light_target(), m_viewport.figure().placement.heading_deg,
+                                    {-60.0 + 45.0 * double(lights.size()), 20, std::max(2.0, 1.7 * m_viewport.stature())});
+        l.intensity = 0.4;
+        l.softness = 0.8;
+        l.casts_shadow = lights.empty();
+        lights.push_back(l);
+        m_viewport.set_lights(lights, m_viewport.ambient());
+        rebuild_light_rows();
+    });
+    lights_head->append(m_add_light);
+    box->append(*lights_head);
+    auto* hint = Gtk::make_managed<Gtk::Label>("Drag a light's square in the view to move it round the figure.");
+    hint->add_css_class("caption");
+    hint->add_css_class("dim-label");
+    hint->set_wrap(true);
+    hint->set_xalign(0);
+    hint->set_max_width_chars(30);
+    box->append(*hint);
+    box->append(m_light_rows);
+
+    // Render style.
+    box->append(heading("Style"));
+    m_style.set_model(Gtk::StringList::create({"Shaded", "Ink outline", "Shaded + ink", "Cel"}));
+    m_style.set_selected(static_cast<unsigned>(m_viewport.look().style));
+    m_style.property_selected().signal_changed().connect(sigc::mem_fun(*this, &Shell::apply_look));
+    box->append(m_style);
+    auto* look = Gtk::make_managed<Gtk::Grid>();
+    look->set_row_spacing(4);
+    look->set_column_spacing(8);
+    m_line_weight.set_adjustment(Gtk::Adjustment::create(m_viewport.look().line_weight, 0.5, 6, 0.25, 1, 0));
+    m_line_weight.set_digits(2);
+    m_line_weight.set_hexpand(true);
+    m_line_weight.signal_value_changed().connect(sigc::mem_fun(*this, &Shell::apply_look));
+    m_line_color.set_dialog(Gtk::ColorDialog::create());
+    {
+        const Vec3 c = m_viewport.look().line_color;
+        Gdk::RGBA rgba;
+        rgba.set_rgba(c.x, c.y, c.z, 1);
+        m_line_color.set_rgba(rgba);
+    }
+    m_line_color.property_rgba().signal_changed().connect(sigc::mem_fun(*this, &Shell::apply_look));
+    m_tones.set_adjustment(Gtk::Adjustment::create(m_viewport.look().tones, 2, 4, 1, 1, 0));
+    m_tones.set_hexpand(true);
+    m_tones.signal_value_changed().connect(sigc::mem_fun(*this, &Shell::apply_look));
+    const char* names[] = {"Line weight", "Line colour", "Tones"};
+    Gtk::Widget* ws[] = {&m_line_weight, &m_line_color, &m_tones};
+    for (int i = 0; i < 3; ++i) {
+        auto* l = Gtk::make_managed<Gtk::Label>(names[i]);
+        l->set_halign(Gtk::Align::START);
+        l->add_css_class("caption");
+        look->attach(*l, 0, i);
+        look->attach(*ws[i], 1, i);
+    }
+    box->append(*look);
+    apply_look();   // sets which controls are live
+
+    rebuild_light_rows();
+    auto* scroll = m_light_scroll;
+    scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
+    scroll->set_child(*box);
+    return *scroll;
+}
+
+void Shell::rebuild_light_rows() {
+    while (Gtk::Widget* w = m_light_rows.get_first_child()) m_light_rows.remove(*w);
+    m_light_widgets.clear();
+    const auto& lights = m_viewport.lights();
+    const Vec3 target = m_viewport.light_target();
+    const double facing = m_viewport.figure().placement.heading_deg;
+    m_light_sync = true;
+    for (int i = 0; i < int(lights.size()); ++i) {
+        const Light& l = lights[i];
+        LightRow row;
+        auto* frame = Gtk::make_managed<Gtk::Frame>();
+        auto* g = Gtk::make_managed<Gtk::Grid>();
+        g->set_margin(8);
+        g->set_row_spacing(4);
+        g->set_column_spacing(8);
+        frame->set_child(*g);
+
+        // Title row: on/off, name, colour, remove.
+        auto* top = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+        row.on = Gtk::make_managed<Gtk::CheckButton>(l.casts_shadow ? "Key (casts the shadow)" : std::format("Light {}", i + 1));
+        row.on->set_active(l.on);
+        row.on->set_hexpand(true);
+        row.on->signal_toggled().connect([this] { if (!m_light_sync) apply_lights(); });
+        top->append(*row.on);
+        row.color = Gtk::make_managed<Gtk::ColorDialogButton>(Gtk::ColorDialog::create());
+        row.color->set_rgba(to_rgba(l.color));
+        row.color->set_tooltip_text("Light colour");
+        row.color->property_rgba().signal_changed().connect([this] { if (!m_light_sync) apply_lights(); });
+        top->append(*row.color);
+        if (i > 0) {
+            auto* remove = Gtk::make_managed<Gtk::Button>();
+            remove->set_icon_name("list-remove-symbolic");
+            remove->add_css_class("flat");
+            remove->set_tooltip_text("Remove this light");
+            remove->signal_clicked().connect([this, i] {
+                auto lights = m_viewport.lights();
+                if (i < int(lights.size())) lights.erase(lights.begin() + i);
+                m_viewport.set_lights(lights, m_viewport.ambient());
+                Glib::signal_idle().connect_once([this] { rebuild_light_rows(); });
+            });
+            top->append(*remove);
+        }
+        g->attach(*top, 0, 0, 2, 1);
+
+        const LightAngles a = light_angles(target, facing, l.position);
+        row.intensity = Gtk::Adjustment::create(l.intensity, 0, 2, 0.01, 0.1, 0);
+        row.softness = Gtk::Adjustment::create(l.softness, 0, 1, 0.01, 0.1, 0);
+        row.azimuth = Gtk::Adjustment::create(a.azimuth_deg, -180, 180, 1, 15, 0);
+        row.elevation = Gtk::Adjustment::create(a.elevation_deg, -80, 88, 1, 10, 0);
+        const char* labels[] = {"Intensity", "Softness", "Around", "Height"};
+        const char* tips[] = {"Brightness", "Hard (sharp shadow) to soft", "Degrees around the figure: 0 in front, 90 on its left",
+                              "Degrees above the figure's middle"};
+        Glib::RefPtr<Gtk::Adjustment> adjs[] = {row.intensity, row.softness, row.azimuth, row.elevation};
+        for (int k = 0; k < 4; ++k) {
+            auto* lab = Gtk::make_managed<Gtk::Label>(labels[k]);
+            lab->set_halign(Gtk::Align::START);
+            lab->add_css_class("caption");
+            auto* sc = Gtk::make_managed<Gtk::Scale>(adjs[k], Gtk::Orientation::HORIZONTAL);
+            sc->set_hexpand(true);
+            sc->set_draw_value(true);
+            sc->set_digits(k < 2 ? 2 : 0);
+            sc->set_value_pos(Gtk::PositionType::RIGHT);
+            sc->set_tooltip_text(tips[k]);
+            adjs[k]->signal_value_changed().connect([this] { if (!m_light_sync) apply_lights(); });
+            scroll_page_not_slider(*sc, m_light_scroll);
+            g->attach(*lab, 0, k + 1);
+            g->attach(*sc, 1, k + 1);
+        }
+        m_light_rows.append(*frame);
+        m_light_widgets.push_back(row);
+    }
+    m_light_sync = false;
+    m_add_light.set_sensitive(int(lights.size()) < kMaxLights);
+}
+
+void Shell::sync_light_rows() {
+    const auto& lights = m_viewport.lights();
+    if (lights.size() != m_light_widgets.size()) return rebuild_light_rows();
+    const Vec3 target = m_viewport.light_target();
+    const double facing = m_viewport.figure().placement.heading_deg;
+    m_light_sync = true;
+    for (std::size_t i = 0; i < lights.size(); ++i) {
+        const LightAngles a = light_angles(target, facing, lights[i].position);
+        m_light_widgets[i].azimuth->set_value(a.azimuth_deg);
+        m_light_widgets[i].elevation->set_value(a.elevation_deg);
+    }
+    m_light_sync = false;
+}
+
+void Shell::apply_lights() {
+    auto lights = m_viewport.lights();
+    const Vec3 target = m_viewport.light_target();
+    const double facing = m_viewport.figure().placement.heading_deg;
+    for (std::size_t i = 0; i < lights.size() && i < m_light_widgets.size(); ++i) {
+        const LightRow& w = m_light_widgets[i];
+        Light& l = lights[i];
+        l.on = w.on->get_active();
+        l.color = from_rgba(w.color->get_rgba());
+        l.intensity = w.intensity->get_value();
+        l.softness = w.softness->get_value();
+        LightAngles a = light_angles(target, facing, l.position);
+        a.azimuth_deg = w.azimuth->get_value();
+        a.elevation_deg = w.elevation->get_value();
+        l.position = light_position(target, facing, a);
+        l.position.y = std::max(l.position.y, 0.05);
+    }
+    m_viewport.set_lights(lights, m_ambient ? m_ambient->get_value() : m_viewport.ambient());
+}
+
+void Shell::apply_light_preset(LightPreset p) {
+    const LightRig rig = light_preset(p, m_viewport.light_target(), m_viewport.figure().placement.heading_deg,
+                                      m_viewport.stature());
+    m_viewport.set_lights(rig.lights, rig.ambient);
+    m_light_sync = true;
+    m_ambient->set_value(rig.ambient);
+    m_light_sync = false;
+    rebuild_light_rows();
+}
+
+void Shell::apply_look() {
+    Viewport::Look look = m_viewport.look();
+    look.style = static_cast<Style>(std::min<unsigned>(m_style.get_selected(), 3));
+    look.line_weight = m_line_weight.get_value();
+    const Gdk::RGBA c = m_line_color.get_rgba();
+    look.line_color = {c.get_red(), c.get_green(), c.get_blue()};
+    look.tones = m_tones.get_value_as_int();
+    const bool lines = look.style != Style::Shaded;
+    m_line_weight.set_sensitive(lines);
+    m_line_color.set_sensitive(lines);
+    m_tones.set_sensitive(look.style == Style::Cel);
+    m_viewport.set_look(look);
 }
 
 }  // namespace mannequin

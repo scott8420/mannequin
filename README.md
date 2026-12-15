@@ -9,8 +9,8 @@ real lens for foreshortening, and storyboard shot presets.
 
 **Status: early development.** Build a figure with the body sliders and
 presets, pose it by dragging hands and feet or turning joints with rotation
-rings, then frame it with storyboard shot presets, frame guides and saved
-shots. More lights, styles and export are on the way.
+rings, frame it with storyboard shot presets, frame guides and saved shots,
+then light it and pick a render style. PNG export is on the way.
 
 ## Posing
 
@@ -52,6 +52,21 @@ Joint limits always apply: an elbow can't bend backwards.
 | Save a shot | S, or the camera button on the shot strip; click a thumbnail to go back to it |
 
 The readout at the bottom left shows the lens, camera height and tilt.
+
+## Lights and styles
+
+The Light page has light presets (single key, key + fill, Rembrandt, rim /
+back, from below), an ambient level and up to four lights, each with on/off,
+colour, intensity, softness and its place around the figure. The first light
+is the key and casts the shadow. While the page is open each light shows as a
+square in the view: drag it sideways to swing the light round the figure, up
+or down to raise or lower it.
+
+Styles: Shaded, Ink outline (lines on white), Shaded + ink, and Cel (2 to 4
+tones + ink), with line weight and colour. What you see is what thumbnails
+(and later, export) get.
+
+Seen from below, the floor turns nearly clear so the figure shows through.
 
 ## Planned for 1.0
 
@@ -103,10 +118,10 @@ desktop driver provides.
 ## Layout
 
 ```
-include/core, src/core   proportions, skeleton, pose, IK, mesh, camera, storyboard, editing, scene, files -- no GTK
+include/core, src/core   proportions, skeleton, pose, IK, mesh, camera, storyboard, lighting, editing, scene, files -- no GTK
 src/selftest.cpp         checks the core headless
 include/ui, src/ui       the GTK app: window, sidebar, GL viewport
-shaders/                 GLSL ES (skinned body, floor, overlays), compiled into the binary
+shaders/                 GLSL ES (skinned body, floor, shadow, ink, overlays), compiled into the binary
 data/                    icon, .desktop, resource list
 ```
 

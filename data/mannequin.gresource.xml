@@ -10,5 +10,8 @@
     <file alias="shaders/floor.frag">shaders/floor.frag</file>
     <file alias="shaders/overlay.vert">shaders/overlay.vert</file>
     <file alias="shaders/overlay.frag">shaders/overlay.frag</file>
+    <file alias="shaders/shadow.frag">shaders/shadow.frag</file>
+    <file alias="shaders/ink.vert">shaders/ink.vert</file>
+    <file alias="shaders/ink.frag">shaders/ink.frag</file>
   </gresource>
 </gresources>

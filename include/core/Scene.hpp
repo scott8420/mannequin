@@ -56,6 +56,9 @@ struct Scene {
     std::vector<Shot> shots;
     Style style = Style::Shaded;
     double ambient = 0.25;
+    double line_weight = 1.5;           // ink line width, pixels at 1x
+    Vec3 line_color{0.08, 0.08, 0.10};  // sRGB
+    int tones = 3;                      // cel bands, 2..4
 };
 
 // What a new scene opens as: one standing adult, a key light that casts the shadow.
