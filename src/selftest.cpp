@@ -967,6 +967,54 @@ static void check_anatomy() {
     const BodyParams g = figure_from_json(figure_to_json(female));
     CHECK(g.style == BodyStyle::Anatomical && g.build == female.build, "body style round trip");
     CHECK(figure_from_json(figure_to_json(BodyParams{})).style == BodyStyle::Wooden, "wooden is the default");
+
+    // The 8-head ideal (Loomis): navel at 3 heads, crotch at 4; the man about
+    // 2 1/3 heads across the shoulders, the woman 2 across the shoulders,
+    // 1 at the waist and about 1 1/2 at the hips.
+    for (Preset p : {Preset::IdealMale, Preset::IdealFemale}) {
+        BodyParams b = preset(p);
+        b.style = BodyStyle::Anatomical;
+        const Skeleton s = build_rest_skeleton(b);
+        const Mesh mesh = build_mannequin_mesh(s, b);
+        const double S = s.landmarks.crown, H = S / b.heads;
+        // The widest point of the body (arms below the shoulder left out) at a
+        // height given in heads from the crown, from a slice through the triangles.
+        auto width = [&](double heads) {
+            const double y = S - heads * H;
+            double w = 0;
+            for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+                const int j = mesh.vertices[mesh.indices[t]].joint[0];
+                if ((j >= int(J::ElbowL) && j <= int(J::ThumbL)) || (j >= int(J::ElbowR) && j <= int(J::ThumbR))) continue;
+                for (int e = 0; e < 3; ++e) {
+                    const Vec3 a = mesh.vertices[mesh.indices[t + e]].position;
+                    const Vec3 c = mesh.vertices[mesh.indices[t + (e + 1) % 3]].position;
+                    if ((a.y - y) * (c.y - y) > 0 || a.y == c.y) continue;
+                    w = std::max(w, std::fabs(a.x + (c.x - a.x) * (y - a.y) / (c.y - a.y)));
+                }
+            }
+            return 2 * w / H;
+        };
+        auto widest = [&](double from, double to) {
+            double w = 0;
+            for (double h = from; h <= to; h += 0.05) w = std::max(w, width(h));
+            return w;
+        };
+        auto narrowest = [&](double from, double to) {
+            double w = 1e9;
+            for (double h = from; h <= to; h += 0.05) w = std::min(w, width(h));
+            return w;
+        };
+        const bool man = p == Preset::IdealMale;
+        const char* n = man ? "ideal male" : "ideal female";
+        CHECK(near(b.heads, 8.0, 1e-9), "%s: not 8 heads", n);
+        CHECK(near((S - s.rest_world(J::Abdomen).y) / H, 3.0, 0.2), "%s: navel at %.2f heads", n, (S - s.rest_world(J::Abdomen).y) / H);
+        const double crotch = (S - (s.landmarks.hip - 0.045 * S)) / H;
+        CHECK(near(crotch, 4.0, 0.15), "%s: crotch at %.2f heads", n, crotch);
+        const double sh = widest(1.3, 1.7), waist = narrowest(2.9, 3.4), hips = widest(3.5, 4.1);
+        CHECK(near(sh, man ? 2.33 : 2.0, 0.15), "%s: shoulders %.2f heads wide", n, sh);
+        CHECK(near(waist, man ? 1.15 : 1.0, 0.15), "%s: waist %.2f heads wide", n, waist);
+        CHECK(near(hips, man ? 1.5 : 1.55, 0.15), "%s: hips %.2f heads wide", n, hips);
+    }
 }
 
 // ── Non-photo blue and print export ─────────────────────────────────────────
@@ -1095,7 +1143,7 @@ int main() {
         CHECK(m.fingertip > m.knee && m.fingertip < m.hip, "adult: fingertips not at mid-thigh (%.3f)", m.fingertip);
         CHECK(near(m.fingertip, 0.377 * S, 0.02 * S), "adult: fingertip %.3f far from 0.377 S", m.fingertip);
         CHECK(near(m.hip / S, 0.52, 0.02), "adult: hip at %.3f S, expected about half", m.hip / S);
-        CHECK(near(m.shoulder_width / H, 2.0, 0.35), "adult male: shoulders %.2f heads wide", m.shoulder_width / H);
+        CHECK(near(m.shoulder_width / H, 1.7, 0.2), "adult male: shoulder joints %.2f heads apart", m.shoulder_width / H);
         CHECK(near(m.foot_length / H, 1.0, 0.25), "adult: foot %.2f heads long", m.foot_length / H);
         CHECK(near((m.elbow) / S, 0.63, 0.02), "adult: elbow at %.3f S (about the waist)", m.elbow / S);
     }

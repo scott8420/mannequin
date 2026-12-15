@@ -100,8 +100,9 @@ progress bar.
 
 - **Bodies generated in code** from stature and "heads tall" (about 7.5 for an
   adult, 4 to 6 for children), with sliders for age, build, mass, and leg, arm
-  and neck length. Presets for adult male, adult female, child, teen, comic hero
-  (male and female) and elderly. The figure is a classic wooden artist's
+  and neck length. Presets for adult male, adult female, the 8-head ideal
+  (male and female, after Loomis), child, teen, comic hero (male and female)
+  and elderly. The figure is a classic wooden artist's
   mannequin, or (Body page) a sculpted grey action figure with muscles,
   male or female forms set by Build, and finger-block hands.
 - **Posing** with anatomical joint limits, rotation rings, and drag-a-hand or

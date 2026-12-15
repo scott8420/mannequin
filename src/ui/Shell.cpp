@@ -24,8 +24,9 @@
 namespace mannequin {
 namespace {
 
-constexpr Preset kPresets[] = {Preset::AdultMale, Preset::AdultFemale, Preset::Child6,
-                               Preset::Teen14,    Preset::HeroMale,    Preset::HeroFemale, Preset::Elderly};
+constexpr Preset kPresets[] = {Preset::AdultMale, Preset::AdultFemale, Preset::IdealMale, Preset::IdealFemale,
+                               Preset::Child6,    Preset::Teen14,      Preset::HeroMale,  Preset::HeroFemale,
+                               Preset::Elderly};
 constexpr double kLenses[] = {18, 24, 28, 35, 50, 85, 135, 200};
 
 // The v1 sliders: realistic ranges (the v2 Exaggerate switch lifts them).

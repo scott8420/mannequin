@@ -50,10 +50,15 @@ BodyParams preset(Preset p) {
     // Comic proportions: 9 heads, legs about half the height or more,
     // shoulders 3 heads wide on the man, about 2 on the woman with hips to match.
     case Preset::HeroMale:    b.stature_cm = 190; b.heads = 9.0; b.age = 30; b.build = 1.0; b.mass = 0.6;
-                              b.legs = 1.05; b.shoulders = 1.22; b.hips = 0.92; break;
+                              b.legs = 1.05; b.shoulders = 1.47; b.hips = 0.92; break;
     case Preset::HeroFemale:  b.stature_cm = 178; b.heads = 9.0; b.age = 28; b.build = 0.0; b.mass = 0.4;
-                              b.legs = 1.07; b.shoulders = 1.0; b.hips = 1.0; break;
+                              b.legs = 1.07; b.shoulders = 1.20; b.hips = 1.0; break;
     case Preset::Elderly:     b.age = 80; b.stature_cm = 166; b.heads = heads_for_age(80); b.build = 0.5; b.mass = 0.5; break;
+    // The figure-drawing ideal (Loomis): 8 heads; chin 1, nipples 2, navel 3,
+    // crotch 4, under the knees 6. The man about 2 1/3 heads across the
+    // shoulders; the woman 2 across the shoulders, 1 at the waist, 1 1/2 at the hips.
+    case Preset::IdealMale:   b.stature_cm = 183; b.heads = 8.0; b.age = 28; b.build = 1.0; b.mass = 0.4; b.legs = 1.04; break;
+    case Preset::IdealFemale: b.stature_cm = 173; b.heads = 8.0; b.age = 26; b.build = 0.0; b.mass = 0.35; b.legs = 1.04; break;
     }
     return b;
 }
@@ -71,6 +76,8 @@ std::string_view preset_name(Preset p) {
     case Preset::HeroMale:    return "Comic hero (male)";
     case Preset::HeroFemale:  return "Comic hero (female)";
     case Preset::Elderly:     return "Elderly";
+    case Preset::IdealMale:   return "Ideal male (8 heads)";
+    case Preset::IdealFemale: return "Ideal female (8 heads)";
     }
     return {};
 }

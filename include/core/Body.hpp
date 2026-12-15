@@ -29,7 +29,7 @@ struct BodyParams {
 
 // HeroMale / HeroFemale are the comic-book standard, not realism: 9 heads,
 // a hero's shoulders 3 heads wide over narrow hips, long legs.
-enum class Preset { AdultMale, AdultFemale, Child6, Teen14, HeroMale, HeroFemale, Elderly };
+enum class Preset { AdultMale, AdultFemale, Child6, Teen14, HeroMale, HeroFemale, Elderly, IdealMale, IdealFemale };
 
 BodyParams preset(Preset p);
 std::string_view preset_name(Preset p);

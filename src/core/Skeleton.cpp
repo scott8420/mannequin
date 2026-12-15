@@ -21,7 +21,7 @@ constexpr double kUpperArm     = 0.188;  // shoulder -> elbow
 constexpr double kForearm      = 0.145;  // elbow -> wrist
 constexpr double kHand         = 0.108;  // wrist -> fingertip
 constexpr double kFoot         = 0.152;
-constexpr double kShoulderW    = 0.259;  // biacromial
+constexpr double kShoulderW    = 0.215;  // between the shoulder joints' centres (the deltoids add the rest)
 constexpr double kHipJointW    = 0.100;  // between hip joint centres
 
 Limits lim(Vec3 mn, Vec3 mx) { return {mn, mx}; }
