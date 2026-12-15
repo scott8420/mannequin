@@ -523,10 +523,13 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
     const double ribHalfW = 0.5 * sw * (0.96 - 0.04 * fem) * std::sqrt(g);
     const Vec3 shL = P(J::ShoulderL);
     const double rCap = rUpper * 0.98;
-    const double wSh = shL.x - (0.66 + 0.18 * fem) * rCap;   // up to the armpits; the deltoids make the shoulders' width
-    const double wLo = std::min(ribHalfW * 0.86, wSh * (0.72 + 0.02 * fem));   // the ribs: a mild V, not a wedge
-    const double D = std::max(ribHalfW * 0.56 * g, 0.9 * rCap);
-    const double ribBot = abdY + 0.62 * (chestY - abdY);   // the chest piece ends under the pectorals
+    // The rib cage is a full volume: out to the arm's inner edge at the
+    // armpit, under the deltoid at the shoulder's corner, deep front to back.
+    const double wArm = shL.x - 0.95 * rCap;   // the armpit
+    const double wSh = shL.x - 0.40 * rCap;    // the shoulder's corner, under the deltoid
+    const double wLo = wArm * (0.86 - 0.08 * fem);   // the ribs' lower edge
+    const double D = std::max(ribHalfW * 0.68 * g, 1.05 * rCap);
+    const double ribBot = abdY + 0.48 * (chestY - abdY);   // the chest piece ends at the lower ribs
     {
         const double bot = ribBot, top = shoulderY + 0.05 * S;
         const double h = top - bot;
@@ -537,14 +540,15 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
             {bot - 0.007 * S, 0, 0.40 * D, -0.40 * D},
             {bot - 0.005 * S, 0.66 * wLo, 0.62 * D, -0.62 * D},
             {bot, 0.95 * wLo, 0.84 * D, -0.82 * D},
-            {Y(0.10), 1.00 * wLo, 0.88 * D, -0.86 * D},
-            {Y(0.42), 0.55 * wLo + 0.45 * wSh, 0.98 * D, -0.95 * D},
-            {Y(tSh - 0.10), wSh, 0.98 * D, -0.98 * D},
-            // The trapezius slopes from the shoulders up to the neck.
-            {Y(tSh + 0.25 * (1 - tSh)), 0.86 * wSh, 0.80 * D, -0.86 * D},
-            {Y(tSh + 0.55 * (1 - tSh)), 0.58 * wSh + 0.3 * neckR, 0.56 * D, -0.66 * D},
-            {Y(tSh + 0.80 * (1 - tSh)), 0.22 * wSh + 0.9 * neckR, 0.38 * D, -0.50 * D},
-            {Y(0.975), 1.15 * neckR, 0.26 * D, -0.36 * D},
+            {Y(0.10), 1.00 * wLo, 0.90 * D, -0.88 * D},
+            {Y(0.40), 0.5 * (wLo + wArm), 1.00 * D, -0.98 * D},       // the lats
+            {Y(tSh - 0.16), wArm, 1.02 * D, -1.00 * D},               // the armpits
+            {Y(tSh), wSh, 0.90 * D, -0.96 * D},                        // the shoulders' corners
+            // The trapezius flows from the shoulders up into the neck.
+            {Y(tSh + 0.30 * (1 - tSh)), 0.70 * wSh + 0.3 * neckR, 0.62 * D, -0.80 * D},
+            {Y(tSh + 0.60 * (1 - tSh)), 0.38 * wSh + 0.8 * neckR, 0.42 * D, -0.60 * D},
+            {Y(tSh + 0.85 * (1 - tSh)), 0.12 * wSh + 1.25 * neckR, 0.30 * D, -0.42 * D},
+            {Y(0.975), 1.35 * neckR, 0.24 * D, -0.32 * D},
             {Y(1.00), 0, 0.05 * D, -0.15 * D},
         };
         const double pecY = Y(tSh - 0.36), bustY = Y(tSh - 0.33), clavY = Y(tSh + 0.02);
@@ -796,12 +800,10 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
                   muscle(0.56, kBack, 0.20, 0.7, 0.10),                         // soleus
                   muscle(0.36, kFront * 0.45, 0.28, 0.28, 0.08 * tone),         // tibialis
                   groove(0.42, kFront * 0.95, 0.45, 0.10, 0.05),                // the shin's edge
+                  {-0.02, kFront, 0.07, 0.42, 0.20, 3.0},                       // the kneecap, on the dome
                   muscle(0.97, -0.05, 0.05, 0.35, 0.18),                        // the ankle bones
                   muscle(0.95, kPi + 0.05, 0.05, 0.35, 0.18)},
                  2.1, 40, 48);
-            // The kneecap, on the shin's dome in front.
-            const double bK = rKnee;
-            B.ellipsoid(knee, kn + Vec3{0, 0.10 * bK, 0.82 * bK}, {0.62 * bK * side, 0, 0}, {0, 0.80 * bK, 0}, {0, 0, 0.36 * bK});
         }
         {
             const double f = foot, a = an.y, ballZ = to.z;
