@@ -42,10 +42,11 @@ K = dict(neck=0.835, shoulder=0.818, clavicle=0.810, chest=0.720, abdomen=0.610,
 
 # The shape: MakeHuman macro settings (young adult, ideal proportions).
 # Each shape blends MakeHuman's (muscle, weight) corner targets: a fit man,
-# a slim woman.
+# a slim woman. `drop`: how far the shoulder girdle comes down, in degrees,
+# from MakeHuman's A pose to arms hanging (tuned against Loomis's widths).
 SHAPES = {
-    "male":   dict(sex="male",   mix={("averagemuscle", "averageweight"): 0.5, ("maxmuscle", "averageweight"): 0.5}),
-    "female": dict(sex="female", mix={("averagemuscle", "averageweight"): 0.5, ("averagemuscle", "minweight"): 0.5}),
+    "male":   dict(sex="male",   drop=10.0, mix={("averagemuscle", "averageweight"): 0.5, ("maxmuscle", "averageweight"): 0.5}),
+    "female": dict(sex="female", drop=6.0, mix={("averagemuscle", "averageweight"): 0.3, ("averagemuscle", "minweight"): 0.7}),
 }
 
 def load_mesh(path):
@@ -94,7 +95,7 @@ def morph(base, Z, sex, mix):
 
 # How the shoulder turns with the arm while posing: from this far before the
 # joint to this far along the upper arm (fractions of its length).
-RAMP = (-0.3, 0.6)
+RAMP = (-0.5, 0.8)
 
 
 def rot_about(axis, ang):
@@ -157,8 +158,28 @@ def main():
             J[JI["Toe" + s]] = np.mean([helper(V, f"joint-{l}-toe-{t}-1") for t in range(1, 6)], 0)
         return J, crown, sole
 
-    def torso(J, chin, crown, sole):
-        """Pelvis..head and the clavicles from the hip joints and the chin, as Skeleton.cpp does."""
+    def navel_of(V, lo, hi):
+        """The navel: the deepest dimple on the front centre line between lo and hi."""
+        b = V[:nb]
+        m = (np.abs(b[:, 0]) < 1e-4) & (b[:, 2] > 0) & (b[:, 1] > lo) & (b[:, 1] < hi)
+        y, z = b[m, 1], b[m, 2]
+        span = 0.03 * (b[:, 1].max() - b[:, 1].min())
+        depth = np.full(len(y), -1e9)
+        for i in range(len(y)):
+            below = z[(y < y[i]) & (y > y[i] - span)]
+            above = z[(y > y[i]) & (y < y[i] + span)]
+            if len(below) and len(above):
+                depth[i] = min(below.max(), above.max()) - z[i]
+        return y[np.argmax(depth)]
+
+    def crotch_of(V, J):
+        b = V[:nb]
+        m = (np.abs(b[:, 0]) < 1e-4) & (b[:, 1] > J[JI["KneeL"], 1])
+        return b[m, 1].min()
+
+    def torso(J, chin, crown, sole, V=None):
+        """Pelvis..head and the clavicles from the hip joints and the chin, as
+        Skeleton.cpp does; the abdomen joint at the navel when V is given."""
         S = crown - sole
         C = chin - sole
         H = S - C
@@ -172,6 +193,8 @@ def main():
             J[JI[n]] = (0, y + sole, 0)
         for s, sx in (("L", 1), ("R", -1)):
             J[JI["Clavicle" + s]] = (sx * 0.02 * scale, f(K["clavicle"]) + sole, 0.02 * scale)
+        if V is not None:
+            J[JI["Abdomen"], 1] = navel_of(V, J[JI["Pelvis"], 1], J[JI["Chest"], 1])
         return J
 
     # The chin: the lowest point of the jaw on the centre line, in front.
@@ -297,10 +320,22 @@ def main():
                 P = P + f * m * (avg / deg[:, None] - P)
         return P
 
-    def shape(V):
+    def shape(V, drop):
         down = np.array([0.0, -1.0, 0.0])
         arm_bones = ("upperarm", "lowerarm", "wrist", "finger", "metacarpal")
         for s in ("L", "R"):
+            # With the arms down the shoulder girdle drops (`drop` degrees): turn the collarbone,
+            # shoulder and arm down about the breastbone end of the collarbone,
+            # more toward the shoulder, so the trapezius slopes instead of shrugging.
+            J, _, _ = landmarks(V)
+            sc = helper(V, f"joint-{s.lower()}-clavicle")
+            sh = J[JI["Shoulder" + s]]
+            w = raw(("clavicle", "shoulder01") + arm_bones, s)
+            t = np.clip(((V - sc) @ (sh - sc)) / np.dot(sh - sc, sh - sc), 0, 1)
+            w = np.clip(w / 0.5, 0, 1) * t * t * (3 - 2 * t)
+            sx = 1 if s == "L" else -1
+            d = sh - sc
+            V = swing(V, sc, d, rot_about(np.array([0, 0, 1.0]), -sx * np.radians(drop)) @ d, w)
             # The arm hangs straight down from the shoulder, the forearm from the elbow.
             # Only the part of the shoulder past the joint turns with the arm,
             # rising along the arm, so the top of the shoulder stays put.
@@ -334,20 +369,21 @@ def main():
         J, crown, sole = landmarks(V)
         J = 0.5 * (J + J[MIRROR] * [-1, 1, 1])
         chin = chin_of(V)
-        J = torso(J, chin, crown, sole)
+        J = torso(J, chin, crown, sole, V)
+        crotch = crotch_of(V, J)
         S = crown - sole
         shift = np.array([0, sole, 0])
         b = (b - shift) / S
         J = (J - shift) / S
         hand = (wt[:, 0] > 0) & np.isin(idx[:, 0], [JI["WristL"], JI["WristR"]])
         toes = np.isin(idx[:, 0], [JI["ToeL"]])
-        marks = dict(crown=1.0, chin=(chin - sole) / S,
+        marks = dict(crown=1.0, chin=(chin - sole) / S, crotch=(crotch - sole) / S,
                      fingertip=b[hand, 1].min(), toe_tip=b[toes, 2].max(), heel=b[np.isin(idx[:, 0], [JI["AnkleL"]]), 2].min())
         return b, J, marks
 
     shapes = {}
     for name, p in SHAPES.items():
-        shapes[name] = shape(morph(V0, Z, p["sex"], p["mix"]))
+        shapes[name] = shape(morph(V0, Z, p["sex"], p["mix"]), p["drop"])
 
     # ── Emit. ──
     Q = 30000.0      # positions in units of stature / 30000
@@ -372,11 +408,12 @@ def main():
         out.append(f"const char* const k{name.capitalize()}Positions =\n" + b64(P) + ";\n")
         out.append(f"const Landmarks k{name.capitalize()}Landmarks = {{\n    {{")
         out.append(", ".join("{%.6f, %.6f, %.6f}" % tuple(j) for j in J))
-        out.append("},\n    " + ", ".join("%.6f" % marks[k] for k in ("crown", "chin", "fingertip", "toe_tip", "heel")) + "};\n")
+        out.append("},\n    " + ", ".join("%.6f" % marks[k] for k in ("crown", "chin", "crotch", "fingertip", "toe_tip", "heel")) + "};\n")
     out.append("\n}  // namespace mannequin::figure_data\n")
     open(a.out, "w").write("".join(out))
     for name, (b, J, marks) in shapes.items():
-        print(name, {k: round(v, 4) for k, v in marks.items()}, "heads %.2f" % (1 / (1 - marks["chin"])))
+        print(name, {k: round(float(v), 4) for k, v in marks.items()}, "heads %.2f" % (1 / (1 - marks["chin"])),
+              "navel %.4f" % J[JI["Abdomen"], 1])
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ namespace mannequin::figure_data {
 struct Landmarks {
     double joint[23][3];   // in J order
     double crown, chin;    // heights
+    double crotch;         // height of the crotch (the abdomen joint is at the navel)
     double fingertip;      // height of the lowest fingertip
     double toe_tip, heel;  // the foot's front and back (z)
 };

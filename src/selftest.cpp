@@ -960,21 +960,16 @@ static void check_lighting() {
 // ── M6: files ───────────────────────────────────────────────────────────────
 // ── The action figure ───────────────────────────────────────────────────────
 static void check_anatomy() {
-    // The switch changes the body; the rig keeps its spine, heights and limb
-    // lengths, and only sets the shoulders and hips where the figure has them.
+    // The switch changes the body, and the rig takes the action figure's own
+    // proportions (so its joints sit in the sculpt); stature and heads stay.
     BodyParams male = preset(Preset::AdultMale), female = preset(Preset::AdultFemale);
     male.style = female.style = BodyStyle::Anatomical;
     const Skeleton sm = build_rest_skeleton(male), sf = build_rest_skeleton(female);
     BodyParams wooden = male;
     wooden.style = BodyStyle::Wooden;
     const Skeleton sw = build_rest_skeleton(wooden);
-    bool same_rig = true;
-    for (J j : {J::Pelvis, J::Abdomen, J::Chest, J::Neck, J::Head, J::ClavicleL, J::ClavicleR})
-        same_rig = same_rig && near3(sm.rest_world(j), sw.rest_world(j), 0);
-    for (J j : {J::ElbowL, J::WristL, J::KneeL, J::AnkleL, J::ToeL, J::ElbowR, J::WristR, J::KneeR, J::AnkleR, J::ToeR})
-        same_rig = same_rig && near(length(sm[j].offset), length(sw[j].offset), 1e-12);
-    same_rig = same_rig && near(sm.landmarks.crown, sw.landmarks.crown, 0) && near(sm.landmarks.hip, sw.landmarks.hip, 0);
-    CHECK(same_rig, "body style keeps the spine and limb lengths");
+    CHECK(near(sm.landmarks.crown, sw.landmarks.crown, 0) && near(sm.landmarks.chin, sw.landmarks.chin, 0),
+          "body style keeps stature and head height");
     const Mesh mm = build_mannequin_mesh(sm, male), mf = build_mannequin_mesh(sf, female), mw = build_mannequin_mesh(sw, wooden);
     CHECK(mm.vertices.size() != mw.vertices.size(), "action figure is its own mesh");
 
@@ -1038,7 +1033,10 @@ static void check_anatomy() {
         const char* n = man ? "ideal male" : "ideal female";
         CHECK(near(b.heads, 8.0, 1e-9), "%s: not 8 heads", n);
         CHECK(near((S - s.rest_world(J::Abdomen).y) / H, 3.0, 0.2), "%s: navel at %.2f heads", n, (S - s.rest_world(J::Abdomen).y) / H);
-        const double crotch = (S - (s.landmarks.hip - 0.045 * S)) / H;
+        double crotchY = 1e9;   // the lowest point of the centre line above the knees
+        for (const MeshVertex& v : mesh.vertices)
+            if (std::fabs(v.position.x) < 1e-9 && v.position.y > s.landmarks.knee) crotchY = std::min(crotchY, v.position.y);
+        const double crotch = (S - crotchY) / H;
         CHECK(near(crotch, 4.0, 0.15), "%s: crotch at %.2f heads", n, crotch);
         const double sh = widest(1.3, 1.7), waist = narrowest(2.9, 3.4), hips = widest(3.5, 4.1);
         CHECK(near(sh, man ? 2.33 : 2.0, 0.15), "%s: shoulders %.2f heads wide", n, sh);
