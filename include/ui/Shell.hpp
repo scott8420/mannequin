@@ -73,7 +73,14 @@ private:
     void import_figure();
     void export_figure();
     void export_png();
-    void export_png_to(const std::filesystem::path& target, bool all_shots, int width, bool transparent, bool grid);
+    // What an export renders: `width` pixels wide in the frame's shape, or,
+    // with print_dpi > 0, print_w x print_h pixels in the paper's shape,
+    // centred in the view, with the DPI written into the PNG.
+    struct ExportSize {
+        int width = 3840;
+        int print_w = 0, print_h = 0, print_dpi = 0;
+    };
+    void export_png_to(const std::filesystem::path& target, bool all_shots, ExportSize size, bool transparent, bool grid);
     void regenerate_thumbs();
     std::string current_aspect_name() const;
     void select_aspect(const std::string& name);

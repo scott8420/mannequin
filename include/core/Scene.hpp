@@ -49,7 +49,8 @@ struct Shot {
     std::string aspect = "16:9";
 };
 
-enum class Style { Shaded, Ink, ShadedInk, Cel };
+// Blue: non-photo blue lines and tones on white, to print and ink over.
+enum class Style { Shaded, Ink, ShadedInk, Cel, Blue };
 
 struct Scene {
     std::vector<Figure> figures;
@@ -60,7 +61,7 @@ struct Scene {
     double ambient = 0.25;
     double line_weight = 1.5;           // ink line width, pixels at 1x
     Vec3 line_color{0.08, 0.08, 0.10};  // sRGB
-    int tones = 3;                      // cel bands, 2..4
+    int tones = 3;                      // cel and blue bands, 2..4
 };
 
 // What a new scene opens as: one standing adult, a key light that casts the shadow.

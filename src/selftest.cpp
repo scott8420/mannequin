@@ -11,6 +11,7 @@
 #include "core/Skeleton.hpp"
 #include "core/Storyboard.hpp"
 #include "core/Lighting.hpp"
+#include "core/Print.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -394,6 +395,11 @@ static void check_files() {
                   near3(sc2.view->eye, {1, 1.5, 3}, 1e-12),
               "scene round trip: view");
         CHECK(!scene_from_json(scene_to_json(Scene{})).view, "scene without a view");
+        for (Style st : {Style::Shaded, Style::Ink, Style::ShadedInk, Style::Cel, Style::Blue}) {
+            Scene one;
+            one.style = st;
+            CHECK(scene_from_json(scene_to_json(one)).style == st, "style %d round trip", int(st));
+        }
         CHECK(sc2.line_weight == 2.5 && near3(sc2.line_color, {0.2, 0.3, 0.9}, 1e-12) && sc2.tones == 4,
               "scene round trip: ink settings");
     }
@@ -922,6 +928,81 @@ static void check_lighting() {
 }
 
 // ── M6: files ───────────────────────────────────────────────────────────────
+// ── Non-photo blue and print export ─────────────────────────────────────────
+static void check_print() {
+    // Blue tones: white in full light, never darker than kNonPhotoBlue, and
+    // never darker as the light grows.
+    for (int tones = 2; tones <= 4; ++tones) {
+        CHECK(blue_tone(1.0, tones) == 0 && blue_tone(2.0, tones) == 0, "blue: full light is white (%d tones)", tones);
+        double prev = 1e9;
+        bool ok = true;
+        for (int i = 0; i <= 100; ++i) {
+            const double t = blue_tone(i / 100.0, tones);
+            const Vec3 c = blue_tone_color(i / 100.0, tones);
+            ok = ok && t >= 0 && t <= kBlueToneMax + 1e-12 && t <= prev + 1e-12;
+            // Each channel between the blue and white: lighter than the lines.
+            ok = ok && c.x >= kNonPhotoBlue.x - 1e-12 && c.x <= 1 && c.y >= kNonPhotoBlue.y - 1e-12 && c.y <= 1 &&
+                 c.z >= kNonPhotoBlue.z - 1e-12 && c.z <= 1;
+            prev = t;
+        }
+        CHECK(ok, "blue tones stay between white and non-photo blue, lighter with more light (%d tones)", tones);
+    }
+    CHECK(near(blue_tone(0.0, 4), kBlueToneMax, 1e-12), "blue: darkest band reaches the max tint");
+    CHECK(near3(kNonPhotoBlue * 255.0, {164, 221, 237}, 1e-9), "non-photo blue is #A4DDED");
+
+    // Paper to pixels.
+    const Paper& p12 = kPapers[kDefaultPaper];
+    CHECK(p12.width_in == 12 && p12.height_in == 18 && kPrintDpis[kDefaultDpi] == 300, "default print size 12 x 18 at 300");
+    const PrintPixels pp = print_pixels(p12, false, 300), pl = print_pixels(p12, true, 300);
+    CHECK(pp.width == 3600 && pp.height == 5400 && pl.width == 5400 && pl.height == 3600, "12 x 18 in at 300 dpi");
+    CHECK(near(paper_aspect(p12, false), 2.0 / 3, 1e-12) && near(paper_aspect(p12, true), 1.5, 1e-12), "paper aspect");
+    for (const Paper& paper : kPapers) {
+        CHECK(paper.width_in > 0 && paper.width_in <= paper.height_in, "paper %.*s is portrait", int(paper.name.size()),
+              paper.name.data());
+        for (int dpi : kPrintDpis) {
+            const PrintPixels px = print_pixels(paper, false, dpi);
+            CHECK(std::abs(px.width - paper.width_in * dpi) <= 0.5 && std::abs(px.height - paper.height_in * dpi) <= 0.5,
+                  "paper %.*s at %d dpi", int(paper.name.size()), paper.name.data(), dpi);
+        }
+    }
+    CHECK(print_pixels(p12, false, 0).width == 0 && print_pixels({"x", 0, 5}, false, 300).height == 0, "bad print size");
+
+    // CRC-32 check values, and the IEND chunk's well-known CRC.
+    CHECK(crc32("123456789") == 0xCBF43926u && crc32("") == 0 && crc32("IEND") == 0xAE426082u, "crc32");
+
+    // pHYs: a minimal 1x1 PNG (signature, IHDR, IDAT, IEND).
+    auto chunk = [](std::string_view type, std::string_view data) {
+        std::string c;
+        const auto put = [&](unsigned v) { for (int s = 24; s >= 0; s -= 8) c.push_back(char((v >> s) & 0xFF)); };
+        put(unsigned(data.size()));
+        const std::string body = std::string(type) + std::string(data);
+        c += body;
+        put(crc32(body));
+        return c;
+    };
+    const std::string ihdr("\0\0\0\1\0\0\0\1\x08\x06\0\0\0", 13);
+    const std::string idat("\x78\x9c\x63\x60\x00\x00\x00\x02\x00\x01", 10);
+    const std::string png = std::string("\x89PNG\r\n\x1a\n", 8) + chunk("IHDR", ihdr) + chunk("IDAT", idat) + chunk("IEND", "");
+    CHECK(png_dpi(png) == 0, "plain PNG has no DPI");
+    const std::string p300 = png_with_dpi(png, 300);
+    CHECK(png_dpi(p300) == 300 && p300.size() == png.size() + 21, "pHYs added at 300 dpi");
+    CHECK(p300.substr(8 + 25 + 4, 4) == "pHYs", "pHYs right after IHDR");
+    const std::string p600 = png_with_dpi(p300, 600);
+    CHECK(png_dpi(p600) == 600 && p600.size() == p300.size(), "pHYs replaced, not doubled");
+    // Every chunk's CRC still checks out.
+    bool crcs = true;
+    for (std::size_t at = 8; at + 12 <= p600.size();) {
+        const auto b = [&](std::size_t i) { return unsigned(static_cast<unsigned char>(p600[i])); };
+        const unsigned len = b(at) << 24 | b(at + 1) << 16 | b(at + 2) << 8 | b(at + 3);
+        const std::size_t end = at + 8 + len;
+        const unsigned crc = b(end) << 24 | b(end + 1) << 16 | b(end + 2) << 8 | b(end + 3);
+        crcs = crcs && crc == crc32(std::string_view(p600).substr(at + 4, 4 + len));
+        at = end + 4;
+    }
+    CHECK(crcs, "PNG chunk CRCs after setting the DPI");
+    CHECK(png_with_dpi("not a png", 300) == "not a png" && png_with_dpi(png, 0) == png, "pHYs leaves non-PNGs alone");
+}
+
 static void check_aspects() {
     for (const FrameAspect& fa : kFrameAspects) {
         CHECK(aspect_ratio(fa.name) == fa.ratio, "aspect %s by name", std::string(fa.name).c_str());
@@ -1075,6 +1156,9 @@ int main() {
 
     // M6: files.
     check_aspects();
+
+    // After 1.0: non-photo blue print style and print-size export.
+    check_print();
 
     std::printf("selftest: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

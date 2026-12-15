@@ -25,6 +25,7 @@ add_library(mannequin_core STATIC
     src/core/Edit.cpp
     src/core/Storyboard.cpp
     src/core/Lighting.cpp
+    src/core/Print.cpp
 )
 target_include_directories(mannequin_core PUBLIC include)
 target_link_libraries(mannequin_core PRIVATE nlohmann_json::nlohmann_json)

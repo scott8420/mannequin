@@ -2,6 +2,7 @@
 // autosave, pose and figure import/export, and PNG export.
 #include "ui/Shell.hpp"
 #include "core/Files.hpp"
+#include "core/Print.hpp"
 #include "ui/Progress.hpp"
 
 #include <adwaita.h>
@@ -9,6 +10,8 @@
 #include <glibmm/main.h>
 #include <glibmm/miscutils.h>
 #include <gtkmm/checkbutton.h>
+#include <gtkmm/dropdown.h>
+#include <gtkmm/stringlist.h>
 #include <gtkmm/filedialog.h>
 #include <gtkmm/filefilter.h>
 #include <gtkmm/grid.h>
@@ -17,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <fstream>
 #include <sstream>
 
 namespace mannequin {
@@ -377,31 +381,79 @@ void Shell::export_png() {
     box->append(*current);
     box->append(*all);
 
+    // Size: pixels across, or a paper size at a DPI.
     auto* grid = Gtk::make_managed<Gtk::Grid>();
     grid->set_row_spacing(6);
     grid->set_column_spacing(12);
     const int limit = m_viewport.max_render_size();
+    auto* by_pixels = Gtk::make_managed<Gtk::CheckButton>("Pixels");
+    auto* by_print = Gtk::make_managed<Gtk::CheckButton>("Print size");
+    by_print->set_group(*by_pixels);
+    by_pixels->set_active(true);
     auto* width = Gtk::make_managed<Gtk::SpinButton>(Gtk::Adjustment::create(std::min(3840, limit), 64, limit, 1, 100, 0));
     width->set_hexpand(true);
+    std::vector<Glib::ustring> papers, dpis;
+    for (const Paper& p : kPapers) papers.emplace_back(std::string(p.name));
+    for (int d : kPrintDpis) dpis.emplace_back(std::format("{} dpi", d));
+    auto* paper = Gtk::make_managed<Gtk::DropDown>(Gtk::StringList::create(papers));
+    paper->set_selected(kDefaultPaper);
+    auto* orient = Gtk::make_managed<Gtk::DropDown>(Gtk::StringList::create({"Portrait", "Landscape"}));
+    auto* dpi = Gtk::make_managed<Gtk::DropDown>(Gtk::StringList::create(dpis));
+    dpi->set_selected(kDefaultDpi);
+    auto* print_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    print_row->append(*paper);
+    print_row->append(*orient);
+    print_row->append(*dpi);
     auto* size_note = Gtk::make_managed<Gtk::Label>();
     size_note->add_css_class("dim-label");
     size_note->set_xalign(0);
-    auto update_note = [this, width, size_note, current] {
-        const Rect fr = guide_rect_for(current_aspect_name());
-        const double a = m_viewport.view_aspect() * (fr.x1 - fr.x0) / (fr.y1 - fr.y0);
-        const int w = width->get_value_as_int();
-        size_note->set_text(current->get_active() ? std::format("{} × {} pixels", w, std::max(1, int(std::lround(w / a))))
-                                                  : "Each shot keeps its own frame shape");
+    size_note->set_wrap(true);
+    size_note->set_max_width_chars(44);
+    auto* go = Gtk::make_managed<Gtk::Button>("Export…");
+    auto print_size = [paper, orient, dpi] {
+        const Paper& p = kPapers[std::min<unsigned>(paper->get_selected(), std::size(kPapers) - 1)];
+        const int d = kPrintDpis[std::min<unsigned>(dpi->get_selected(), std::size(kPrintDpis) - 1)];
+        const bool land = orient->get_selected() == 1;
+        const PrintPixels px = print_pixels(p, land, d);
+        return ExportSize{px.width, px.width, px.height, d};
+    };
+    auto update_note = [this, width, size_note, current, by_print, print_size, paper, orient, dpi, go, limit] {
+        const bool print = by_print->get_active();
+        width->set_sensitive(!print);
+        paper->set_sensitive(print);
+        orient->set_sensitive(print);
+        dpi->set_sensitive(print);
+        bool ok = true;
+        if (print) {
+            const ExportSize ps = print_size();
+            ok = std::max(ps.print_w, ps.print_h) <= limit;
+            size_note->set_text(ok ? std::format("{} × {} pixels at {} dpi, centred in the view in the paper's shape{}", ps.print_w,
+                                                 ps.print_h, ps.print_dpi, current->get_active() ? "" : ", for every shot")
+                                   : std::format("{} × {} pixels is more than this graphics card can draw ({} at most). "
+                                                 "Pick a lower DPI.",
+                                                 ps.print_w, ps.print_h, limit));
+        } else {
+            const Rect fr = guide_rect_for(current_aspect_name());
+            const double a = m_viewport.view_aspect() * (fr.x1 - fr.x0) / (fr.y1 - fr.y0);
+            const int w = width->get_value_as_int();
+            size_note->set_text(current->get_active() ? std::format("{} × {} pixels", w, std::max(1, int(std::lround(w / a))))
+                                                      : "Each shot keeps its own frame shape");
+        }
+        go->set_sensitive(ok);
     };
     width->signal_value_changed().connect(update_note);
     current->signal_toggled().connect(update_note);
-    update_note();
-    auto* wl = Gtk::make_managed<Gtk::Label>("Width");
-    wl->set_xalign(0);
-    grid->attach(*wl, 0, 0);
+    by_print->signal_toggled().connect(update_note);
+    paper->property_selected().signal_changed().connect(update_note);
+    orient->property_selected().signal_changed().connect(update_note);
+    dpi->property_selected().signal_changed().connect(update_note);
+    grid->attach(*by_pixels, 0, 0);
     grid->attach(*width, 1, 0);
-    grid->attach(*size_note, 1, 1);
+    grid->attach(*by_print, 0, 1);
+    grid->attach(*print_row, 1, 1);
+    grid->attach(*size_note, 1, 2);
     box->append(*grid);
+    update_note();
     auto* transparent = Gtk::make_managed<Gtk::CheckButton>("Transparent background (figure only)");
     box->append(*transparent);
     auto* grid_on = Gtk::make_managed<Gtk::CheckButton>("Include the transfer grid");
@@ -412,7 +464,6 @@ void Shell::export_png() {
     auto* buttons = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     buttons->set_halign(Gtk::Align::END);
     auto* cancel = Gtk::make_managed<Gtk::Button>("Cancel");
-    auto* go = Gtk::make_managed<Gtk::Button>("Export…");
     go->add_css_class("suggested-action");
     buttons->append(*cancel);
     buttons->append(*go);
@@ -421,9 +472,9 @@ void Shell::export_png() {
 
     cancel->signal_clicked().connect([win] { win->close(); });
     win->signal_hide().connect([win] { Glib::signal_idle().connect_once([win] { delete win; }); });
-    go->signal_clicked().connect([this, win, all, width, transparent, grid_on] {
+    go->signal_clicked().connect([this, win, all, width, transparent, grid_on, by_print, print_size] {
         const bool every = all->get_active();
-        const int w = width->get_value_as_int();
+        const ExportSize w = by_print->get_active() ? print_size() : ExportSize{width->get_value_as_int()};
         const bool clear = transparent->get_active();
         const bool grid = grid_on->get_active();
         win->close();
@@ -454,14 +505,28 @@ Rect Shell::guide_rect_for(const std::string& aspect) const {
     return frame_rect(m_viewport.view_aspect(), aspect_ratio(aspect));
 }
 
-void Shell::export_png_to(const fs::path& target, bool all_shots, int width, bool transparent, bool grid) {
+void Shell::export_png_to(const fs::path& target, bool all_shots, ExportSize size, bool transparent, bool grid) {
     auto render = [&](const Camera& cam, const std::string& aspect, const fs::path& path) {
-        const Rect fr = guide_rect_for(aspect);
+        const bool print = size.print_dpi > 0;
+        // Print: the paper's shape, as large as fits in the view; else the frame guide.
+        const Rect fr = print ? frame_rect(m_viewport.view_aspect(), double(size.print_w) / size.print_h) : guide_rect_for(aspect);
         const double a = m_viewport.view_aspect() * (fr.x1 - fr.x0) / (fr.y1 - fr.y0);
-        const int h = std::max(1, int(std::lround(width / a)));
-        auto tex = m_viewport.render_offscreen(cam, m_viewport.view_aspect(), fr, width, h, transparent, grid);
+        const int w = print ? size.print_w : size.width;
+        const int h = print ? size.print_h : std::max(1, int(std::lround(w / a)));
+        auto tex = m_viewport.render_offscreen(cam, m_viewport.view_aspect(), fr, w, h, transparent, grid);
         if (!tex) throw std::runtime_error("the view isn't ready to render");
-        if (!tex->save_to_png(path.string())) throw std::runtime_error("couldn't write " + path.string());
+        if (!print) {
+            if (!tex->save_to_png(path.string())) throw std::runtime_error("couldn't write " + path.string());
+            return;
+        }
+        const Glib::RefPtr<const Glib::Bytes> bytes = tex->save_to_png_bytes();
+        gsize n = 0;
+        const auto* data = static_cast<const char*>(bytes ? bytes->get_data(n) : nullptr);
+        if (!data) throw std::runtime_error("couldn't encode the PNG");
+        const std::string png = png_with_dpi(std::string(data, n), size.print_dpi);
+        std::ofstream out(path, std::ios::binary);
+        out.write(png.data(), std::streamsize(png.size()));
+        if (!out) throw std::runtime_error("couldn't write " + path.string());
     };
     Progress progress(*this, "Exporting");
     try {

@@ -1,6 +1,7 @@
 #version 300 es
 // Wood / clay lit by up to four lights; the key (u_shadow_light) casts the
-// shadow. Styles: 0 shaded, 1 ink (paper white), 2 shaded + ink, 3 cel.
+// shadow. Styles: 0 shaded, 1 ink (paper white), 2 shaded + ink, 3 cel,
+// 4 non-photo blue (tints of u_blue on white, mirrors blue_tone in core).
 // Output 1 carries the normal and a figure mask for the ink pass.
 precision highp float;
 precision highp sampler2DShadow;
@@ -22,6 +23,7 @@ uniform vec3 u_base;
 uniform vec3 u_paper;
 uniform float u_selected;     // joint index, -1 for none
 uniform vec3 u_accent;
+uniform vec3 u_blue;         // sRGB non-photo blue
 
 in vec3 v_world;
 in vec3 v_normal;
@@ -74,6 +76,15 @@ void main() {
         lit += d * s * u_light_color[i];
         float shine = mix(32.0, 10.0, u_light_soft[i]);
         spec += pow(max(dot(n, normalize(l + v)), 0.0), shine) * 0.12 * s * u_light_color[i];
+    }
+
+    if (u_style == 4) {               // non-photo blue: white lit, tinted shade, never past the blue
+        float level = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+        float t = 0.6 * (1.0 - cel(level, u_tones)) / (1.0 - (0.25 + 0.75 / 4.0));
+        vec3 tone = mix(vec3(1.0), u_blue, t);
+        if (abs(v_pick - u_selected) < 0.5) tone = mix(tone, u_accent, 0.25);
+        o_color = vec4(tone, 1.0);
+        return;
     }
 
     vec3 c;

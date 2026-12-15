@@ -35,6 +35,9 @@ double lin(double srgb) { return std::pow(srgb, 2.2); }
 const Vec3 kBackground{0.16, 0.16, 0.18};  // sRGB, the clear colour
 const Vec3 kPaper{0.97, 0.96, 0.93};       // sRGB, the ink style's page
 const Vec3 kPaperLine{0.84, 0.84, 0.86};   // sRGB, its floor grid
+const Vec3 kBluePaper{1, 1, 1};            // sRGB, the blue style's page: plain white to print on
+// The blue style's floor grid: a faint tint of the blue, lighter than the figure's lines.
+const Vec3 kBlueGridLine = Vec3{1, 1, 1} + (kNonPhotoBlue - Vec3{1, 1, 1}) * 0.45;
 constexpr int kShadowSize = 2048;
 const Vec3 kGround{lin(0.24), lin(0.24), lin(0.26)};
 const Vec3 kGridLine{lin(0.34), lin(0.34), lin(0.37)};
@@ -971,6 +974,7 @@ void Viewport::draw_scene(const Mat4& view_proj, const Vec3& eye) {
     uniform3(m_body_program, "u_paper", {lin(kPaper.x), lin(kPaper.y), lin(kPaper.z)});
     uniform3(m_body_program, "u_base", kWood);
     uniform3(m_body_program, "u_accent", kAccent);
+    uniform3(m_body_program, "u_blue", kNonPhotoBlue);
     glUniform1f(glGetUniformLocation(m_body_program, "u_selected"), m_offscreen ? -1.0f : float(m_selected));
     if (m_overlays.boxes) {
         glBindVertexArray(m_box_vao);
@@ -987,10 +991,12 @@ void Viewport::draw_scene(const Mat4& view_proj, const Vec3& eye) {
     }
     // Floor (both sides visible: the camera may dip below it, and then it is
     // nearly clear so the figure shows through from underneath).
-    const bool ink_page = m_look.style == Style::Ink;
-    const Vec3 ground = ink_page ? Vec3{lin(kPaper.x), lin(kPaper.y), lin(kPaper.z)} : kGround;
-    const Vec3 grid_line = ink_page ? Vec3{lin(kPaperLine.x), lin(kPaperLine.y), lin(kPaperLine.z)} : kGridLine;
-    const Vec3 back = ink_page ? kPaper : kBackground;
+    const bool blue = m_look.style == Style::Blue;
+    const bool ink_page = m_look.style == Style::Ink || blue;
+    const Vec3 page = blue ? kBluePaper : kPaper, page_line = blue ? kBlueGridLine : kPaperLine;
+    const Vec3 ground = ink_page ? Vec3{lin(page.x), lin(page.y), lin(page.z)} : kGround;
+    const Vec3 grid_line = ink_page ? Vec3{lin(page_line.x), lin(page_line.y), lin(page_line.z)} : kGridLine;
+    const Vec3 back = ink_page ? page : kBackground;
     const bool below = eye.y < 0;
     glDisable(GL_CULL_FACE);
     if (below) {
@@ -1020,8 +1026,11 @@ void Viewport::draw_scene(const Mat4& view_proj, const Vec3& eye) {
         glUniformMatrix4fv(glGetUniformLocation(m_floor_program, "u_shadow_mat"), 1, GL_FALSE, m_shadow_mat.m);
         glUniform1f(glGetUniformLocation(m_floor_program, "u_shadow_texel"), 1.0f / kShadowSize);
         glUniform1f(glGetUniformLocation(m_floor_program, "u_shadow_soft"), on ? float(m_lights[m_shadow_light].softness) : 0.f);
-        glUniform1f(glGetUniformLocation(m_floor_program, "u_shadow_strength"),
-                    float(std::clamp(0.7 * key / std::max(rest, 1e-6), 0.0, 0.6)));
+        const double strength = std::clamp(0.7 * key / std::max(rest, 1e-6), 0.0, 0.6);
+        // In blue the shadow is a pale tint of the blue, never grey, so it doesn't copy.
+        const Vec3 shadow = blue ? Vec3{lin(kNonPhotoBlue.x), lin(kNonPhotoBlue.y), lin(kNonPhotoBlue.z)} : Vec3{};
+        uniform3(m_floor_program, "u_shadow_color", shadow);
+        glUniform1f(glGetUniformLocation(m_floor_program, "u_shadow_strength"), float(blue ? strength / 0.6 * 0.5 : strength));
     }
     glBindVertexArray(m_floor_vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -1238,7 +1247,7 @@ void Viewport::render_image(unsigned target, int w, int h, const Mat4& view_proj
                             double far_m, bool ortho) {
     draw_shadow_map();
 
-    const Vec3 back = m_look.style == Style::Ink ? kPaper : kBackground;
+    const Vec3 back = m_look.style == Style::Ink ? kPaper : m_look.style == Style::Blue ? kBluePaper : kBackground;
     const bool ink = m_look.style != Style::Shaded && m_ink_program && ensure_ink_targets(w, h);
     if (ink) {
         glBindFramebuffer(GL_FRAMEBUFFER, m_ink_fbo);
@@ -1268,7 +1277,7 @@ void Viewport::render_image(unsigned target, int w, int h, const Mat4& view_proj
         const double scale = m_line_scale > 0 ? m_line_scale : double(get_scale_factor());   // HiDPI, exports
         glUniform2f(glGetUniformLocation(m_ink_program, "u_texel"), 1.0f / w, 1.0f / h);
         glUniform1f(glGetUniformLocation(m_ink_program, "u_weight"), float(m_look.line_weight * std::max(scale, 0.5)));
-        const Vec3& lc = m_look.line_color;
+        const Vec3& lc = m_look.style == Style::Blue ? kNonPhotoBlue : m_look.line_color;
         glUniform3f(glGetUniformLocation(m_ink_program, "u_line"), float(lc.x), float(lc.y), float(lc.z));
         glUniform1f(glGetUniformLocation(m_ink_program, "u_near"), float(near_m));
         glUniform1f(glGetUniformLocation(m_ink_program, "u_far"), float(far_m));

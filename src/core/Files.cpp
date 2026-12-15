@@ -99,7 +99,7 @@ Pose pose_from(const Skeleton& s, const json& j) {
 }
 
 // ── Scene parts ─────────────────────────────────────────────────────────────
-constexpr const char* kStyleNames[] = {"shaded", "ink", "shaded+ink", "cel"};
+constexpr const char* kStyleNames[] = {"shaded", "ink", "shaded+ink", "cel", "blue"};
 
 json light_json(const Light& l) {
     return {{"on", l.on},           {"position", vec(l.position)}, {"color", vec(l.color)},
@@ -205,7 +205,7 @@ Scene scene_from_json(std::string_view text) {
     double tones = scene.tones;
     get(j, "tones", tones);
     scene.tones = std::clamp(static_cast<int>(std::lround(tones)), 2, 4);
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < int(std::size(kStyleNames)); ++i)
         if (style == kStyleNames[i]) scene.style = static_cast<Style>(i);
     get(j, "ambient", scene.ambient);
     return scene;

@@ -69,8 +69,11 @@ is the key and casts the shadow. While the page is open each light shows as a
 square in the view: drag it sideways to swing the light round the figure, up
 or down to raise or lower it.
 
-Styles: Shaded, Ink outline (lines on white), Shaded + ink, and Cel (2 to 4
-tones + ink), with line weight and colour. What you see is what thumbnails
+Styles: Shaded, Ink outline (lines on white), Shaded + ink, Cel (2 to 4
+tones + ink), with line weight and colour, and Non-photo blue: lines and 2 to
+4 tones in light cyan (#A4DDED) on white, never darker than that blue, so you
+can print it on Bristol board, ink over it, and scan in line-art mode without
+the blue. What you see is what thumbnails
 (and later, export) get.
 
 Seen from below, the floor turns nearly clear so the figure shows through.
@@ -81,6 +84,7 @@ Seen from below, the floor turns nearly clear so the figure shows through.
 |---|---|
 | New, Open, Save, Save As | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, or the main menu |
 | Export PNG | Ctrl+E: this view (inside the frame guide) or every saved shot, any width up to what the GPU allows, optional transparent background |
+| Export for print | Ctrl+E, Print size: a paper (9 × 12 to 19 × 24 in, Letter, A4, A3), portrait or landscape, 150 to 600 dpi; the paper's shape is centred in the view and the DPI is written into the PNG, so 12 × 18 in at 300 dpi opens as 3600 × 5400 at 12 × 18 in |
 | Poses and figures | main menu: Import / Export Pose (`.pose`), Import / Export Figure (`.figure`) |
 | Open from a terminal | `mannequin scene.mannequin` |
 

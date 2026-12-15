@@ -104,4 +104,17 @@ double cel_tone(double light, int tones) {
     return 0.25 + 0.75 * double(k + 1) / tones;
 }
 
+double blue_tone(double light, int tones) {
+    // The darkest band of 2..4 tones sits at 0.4375..0.625; scale so the
+    // darkest possible band (0.25 + 0.75 / 4) reaches kBlueToneMax.
+    const double level = cel_tone(light, tones);
+    return kBlueToneMax * (1.0 - level) / (1.0 - (0.25 + 0.75 / 4));
+}
+
+Vec3 blue_tone_color(double light, int tones) {
+    const double t = blue_tone(light, tones);
+    const Vec3 white{1, 1, 1};
+    return white + (kNonPhotoBlue - white) * t;
+}
+
 }  // namespace mannequin

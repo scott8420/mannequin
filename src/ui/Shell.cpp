@@ -904,7 +904,7 @@ Gtk::Widget& Shell::build_light_page() {
 
     // Render style.
     box->append(heading("Style"));
-    m_style.set_model(Gtk::StringList::create({"Shaded", "Ink outline", "Shaded + ink", "Cel"}));
+    m_style.set_model(Gtk::StringList::create({"Shaded", "Ink outline", "Shaded + ink", "Cel", "Non-photo blue"}));
     m_style.set_selected(static_cast<unsigned>(m_viewport.look().style));
     m_style.property_selected().signal_changed().connect(sigc::mem_fun(*this, &Shell::apply_look));
     box->append(m_style);
@@ -1069,15 +1069,15 @@ void Shell::apply_light_preset(LightPreset p) {
 
 void Shell::apply_look() {
     Viewport::Look look = m_viewport.look();
-    look.style = static_cast<Style>(std::min<unsigned>(m_style.get_selected(), 3));
+    look.style = static_cast<Style>(std::min<unsigned>(m_style.get_selected(), unsigned(Style::Blue)));
     look.line_weight = m_line_weight.get_value();
     const Gdk::RGBA c = m_line_color.get_rgba();
     look.line_color = {c.get_red(), c.get_green(), c.get_blue()};
     look.tones = m_tones.get_value_as_int();
     const bool lines = look.style != Style::Shaded;
     m_line_weight.set_sensitive(lines);
-    m_line_color.set_sensitive(lines);
-    m_tones.set_sensitive(look.style == Style::Cel);
+    m_line_color.set_sensitive(lines && look.style != Style::Blue);   // blue lines are always non-photo blue
+    m_tones.set_sensitive(look.style == Style::Cel || look.style == Style::Blue);
     m_viewport.set_look(look);
     mark_dirty();
 }

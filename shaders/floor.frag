@@ -15,6 +15,7 @@ uniform mat4 u_shadow_mat;
 uniform float u_shadow_texel;
 uniform float u_shadow_soft;
 uniform float u_shadow_strength;  // how dark a full shadow is, 0..1
+uniform vec3 u_shadow_color;      // linear; black, or a light tint for the blue style
 in vec3 v_world;
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_normal;
@@ -44,7 +45,7 @@ void main() {
     float minor = grid(p, 0.5) * 0.5;
     float major = grid(p, 1.0);
     vec3 c = mix(u_ground, u_line, max(minor, major));
-    if (u_shadow_on == 1) c *= mix(1.0 - u_shadow_strength, 1.0, shadow_at(v_world));
+    if (u_shadow_on == 1) c = mix(c, u_shadow_color, (1.0 - shadow_at(v_world)) * u_shadow_strength);
     float d = length(v_world - u_eye);
     float fade = smoothstep(8.0, 30.0, d);
     o_color = vec4(pow(mix(c, u_background, fade), vec3(1.0 / 2.2)), u_alpha);

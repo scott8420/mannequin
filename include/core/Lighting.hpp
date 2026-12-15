@@ -47,4 +47,16 @@ Mat4 shadow_matrix(const Vec3& light, const Vec3& center, double radius);
 // darker band.
 double cel_tone(double light, int tones);
 
+// Non-photo blue (#A4DDED, sRGB): light enough that copiers and scanners in
+// line-art mode drop it, so it can be printed and inked over. The blue style
+// draws its lines in this colour and its tones as tints of it, never darker.
+constexpr Vec3 kNonPhotoBlue{164 / 255.0, 221 / 255.0, 237 / 255.0};
+// How much of kNonPhotoBlue a blue-style tone carries, 0 (white, fully lit)
+// to kBlueToneMax (darkest band), from the cel band of `light`. The body
+// shader mirrors this.
+constexpr double kBlueToneMax = 0.6;
+double blue_tone(double light, int tones);
+// The tone's sRGB colour: white mixed toward kNonPhotoBlue by blue_tone.
+Vec3 blue_tone_color(double light, int tones);
+
 }  // namespace mannequin
