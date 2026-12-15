@@ -505,7 +505,7 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
         B.loft(J::Head, rows, 2.15, 34, {}, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}, face, 56);
     }
     // Neck: a column with the neck muscles running to the throat.
-    const double neckR = 0.021 * S * g * (0.88 + 0.12 * masc);
+    const double neckR = 0.021 * S * g * (0.90 + 0.30 * masc);   // a man's neck nearly as wide as his jaw
     {
         const Vec3 a = P(J::Neck), c = P(J::Head);
         part(J::Neck, a, c, {1, 0, 0},
@@ -526,15 +526,19 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
     // The rib cage is a full volume: out to the arm's inner edge at the
     // armpit, under the deltoid at the shoulder's corner, deep front to back.
     const double wArm = shL.x - 0.95 * rCap;   // the armpit
-    const double wSh = shL.x - 0.08 * rCap;    // the shoulder: the chest carries it out over the arm's ball
     const double wLo = wArm * (0.86 - 0.08 * fem);   // the ribs' lower edge
     const double D = std::max(ribHalfW * 0.68 * g, 1.05 * rCap);
     const double ribBot = abdY + 0.48 * (chestY - abdY);   // the chest piece ends at the lower ribs
     {
-        const double bot = ribBot, top = shoulderY + 0.075 * S;   // the top rises into the neck
+        const double bot = ribBot, top = shoulderY + 0.036 * S;   // meets the neck a little under the jaw
         const double h = top - bot;
         auto Y = [&](double t) { return bot + h * t; };
         const double tSh = (shL.y - bot) / h;
+        const double yS = shL.y;
+        // From the shoulder's point (pY, pW) straight up to the neck's base.
+        const double pY = yS + 0.72 * rCap, pW = shL.x + 0.18 * rCap, nY = Y(0.96), nW = 1.12 * neckR;
+        auto lerpY = [&](double f) { return pY + (nY - pY) * f; };
+        auto lerpW = [&](double f) { return pW + (nW - pW) * f; };
         const std::vector<Row> rows = {
             // A lip at the bottom: the chest is a shell the waist slides up into.
             {bot - 0.007 * S, 0, 0.40 * D, -0.40 * D},
@@ -543,13 +547,15 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
             {Y(0.10), 1.00 * wLo, 0.90 * D, -0.88 * D},
             {Y(0.40), 0.5 * (wLo + wArm), 1.00 * D, -0.98 * D},       // the lats
             {Y(tSh - 0.16), wArm, 1.02 * D, -1.00 * D},               // the armpits
-            {Y(tSh - 0.04), wSh, 0.92 * D, -0.96 * D},                 // the shoulders, out over the arms
-            {Y(tSh + 0.14 * (1 - tSh)), 0.95 * wSh, 0.76 * D, -0.88 * D},   // their tops, nearly level
-            // The trapezius flows from the shoulders up into the neck.
-            {Y(tSh + 0.34 * (1 - tSh)), 0.78 * wSh + 0.2 * neckR, 0.58 * D, -0.78 * D},
-            {Y(tSh + 0.62 * (1 - tSh)), 0.45 * wSh + 0.8 * neckR, 0.40 * D, -0.60 * D},
-            // The collarbones' slope tapers up into the neck: no shelf, no collar.
-            {Y(tSh + 0.82 * (1 - tSh)), 0.16 * wSh + 1.15 * neckR, 0.24 * D + 0.5 * neckR, -0.36 * D - 0.4 * neckR},
+            // The shoulder: the side goes in under a flare that reaches out over
+            // the arm's ball like an epaulette, so the ball tucks under it.
+            {yS + 0.10 * rCap, shL.x - 0.25 * rCap, 0.94 * D, -0.98 * D},
+            {yS + 0.48 * rCap, shL.x + 0.22 * rCap, 0.90 * D, -0.94 * D},
+            {pY, pW, 0.84 * D, -0.90 * D},                                      // the shoulder's point
+            // The trapezius: a straight slope down from the neck to the point.
+            {lerpY(0.30), lerpW(0.30), 0.74 * D, -0.80 * D},
+            {lerpY(0.60), lerpW(0.60), 0.56 * D, -0.64 * D},
+            {lerpY(0.85), lerpW(0.85), 0.30 * D + 0.5 * neckR, -0.40 * D - 0.4 * neckR},
             {Y(0.96), 1.12 * neckR, 1.10 * neckR, -1.20 * neckR},
             {Y(1.00), 0, 0.5 * neckR, -0.6 * neckR},
         };
@@ -558,15 +564,23 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
         std::vector<Blob> bl = {
             // The pectorals: broad flat plates from the sternum out to the
             // shoulders, rising toward them, as on the figure.
-            {pecY + 0.02 * h, kFront, 0.14 * h, 1.00, 0.75 * pec, 4.0},
+            // Flat wedges: thick under the collarbones, thinning to the lower edge.
+            {pecY + 0.10 * h, kFront, 0.09 * h, 1.15, 0.80 * pec, 5.0},
+            // ...whose lower edge runs up from the sternum's base to the armpit.
+            {pecY - 0.05 * h, kFront + 0.35, 0.07 * h, 0.30, 0.55 * pec, 4.0},
+            {pecY - 0.05 * h, kFront - 0.35, 0.07 * h, 0.30, 0.55 * pec, 4.0},
+            {pecY + 0.01 * h, kFront + 0.70, 0.07 * h, 0.30, 0.55 * pec, 4.0},
+            {pecY + 0.01 * h, kFront - 0.70, 0.07 * h, 0.30, 0.55 * pec, 4.0},
+            {pecY + 0.08 * h, kFront + 1.05, 0.07 * h, 0.30, 0.50 * pec, 4.0},
+            {pecY + 0.08 * h, kFront - 1.05, 0.07 * h, 0.30, 0.50 * pec, 4.0},
             {pecY + 0.10 * h, kFront + 1.05, 0.13 * h, 0.40, 0.5 * pec, 2.0},
             {pecY + 0.10 * h, kFront - 1.05, 0.13 * h, 0.40, 0.5 * pec, 2.0},
             groove(pecY, kFront, 0.22 * h, 0.05, 0.025),                      // sternum
             muscle(clavY, kFront + 0.50, 0.03 * h, 0.30, 0.03),               // collarbones
             muscle(clavY, kFront - 0.50, 0.03 * h, 0.30, 0.03),
             groove(clavY + 0.02 * h, kFront, 0.04 * h, 0.12, 0.05),           // the notch between them
-            muscle(Y(0.86), kBack + 0.62, 0.10 * h, 0.55, 0.10 * tone),       // trapezius
-            muscle(Y(0.86), kBack - 0.62, 0.10 * h, 0.55, 0.10 * tone),
+            muscle(Y(0.86), kBack + 0.62, 0.10 * h, 0.55, 0.03 * tone),       // trapezius
+            muscle(Y(0.86), kBack - 0.62, 0.10 * h, 0.55, 0.03 * tone),
             muscle(Y(0.30), 0.10, 0.20 * h, 0.32, 0.07 * tone),                // lats
             muscle(Y(0.30), kPi - 0.10, 0.20 * h, 0.32, 0.07 * tone),
             muscle(Y(0.62), kBack + 0.58, 0.16 * h, 0.38, 0.08 * tone + 0.02),   // shoulder blades
@@ -696,7 +710,7 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
             const Vec3 a = sh, c = el;
             const double len = length(c - a);
             part(shoulder, a, c, out,
-                 pivot_prof(len, 0.88 * rCap, {{0.14, 1.02 * rUpper}, {0.32, 0.98 * rUpper}, {0.66, 0.80 * rUpper}, {0.90, 0.98 * rElbow}},
+                 pivot_prof(len, 0.80 * rCap, {{0.16, 1.00 * rUpper}, {0.32, 0.98 * rUpper}, {0.66, 0.80 * rUpper}, {0.90, 0.98 * rElbow}},
                             rElbow),
                  {muscle(0.15, 0.0, 0.17, 0.95, 0.18 * tone + 0.07),           // deltoid, side
                   muscle(0.12, kFront * 0.6, 0.14, 0.50, 0.12 * tone),          // and front
