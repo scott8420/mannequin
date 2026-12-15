@@ -59,6 +59,8 @@ struct Overlays {
     bool ruler = false;         // head-unit ruler beside the figure
     bool landmarks = false;     // landmark levels across the figure
     bool boxes = false;         // the figure as boxes, for construction drawing
+    int transfer = 0;           // drawing-transfer grid: square cells across the frame, 0 = off
+    bool transfer_diagonals = false;
 };
 
 class Viewport : public Gtk::GLArea {
@@ -117,7 +119,7 @@ public:
     // showing what `guide` frames in a view of `view_aspect`. Transparent: no
     // floor or background, only the figure (and its lines). For PNG export.
     Glib::RefPtr<Gdk::Texture> render_offscreen(const Camera& cam, double view_aspect, const Rect& guide, int w, int h,
-                                                bool transparent);
+                                                bool transparent, bool transfer_grid = false);
     int max_render_size();
     double view_aspect() const { return aspect(); }
 

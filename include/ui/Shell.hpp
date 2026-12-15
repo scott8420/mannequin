@@ -73,7 +73,7 @@ private:
     void import_figure();
     void export_figure();
     void export_png();
-    void export_png_to(const std::filesystem::path& target, bool all_shots, int width, bool transparent);
+    void export_png_to(const std::filesystem::path& target, bool all_shots, int width, bool transparent, bool grid);
     void regenerate_thumbs();
     std::string current_aspect_name() const;
     void select_aspect(const std::string& name);
@@ -132,6 +132,8 @@ private:
     Gtk::SpinButton m_custom_ratio;
     Gtk::CheckButton m_thirds, m_action_safe, m_title_safe, m_horizon, m_vanishing, m_grid, m_ruler, m_landmarks, m_boxes;
     Gtk::ToggleButton m_measure;
+    Gtk::DropDown m_transfer;
+    Gtk::CheckButton m_transfer_diagonals;
 
     // Light page.
     struct LightRow {

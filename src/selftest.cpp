@@ -932,6 +932,19 @@ static void check_aspects() {
     CHECK(aspect_ratio("Custom") == 0 && aspect_ratio("") == 0 && aspect_ratio("1:0") == 0 && aspect_ratio("x:1") == 0 &&
               aspect_ratio("2:1 ") == 0 && aspect_ratio("-1:1") == 0 && aspect_ratio("100:1") == 0,
           "bad aspects read as off");
+    // Transfer grid: square cells, edges included, rows from the top.
+    for (double a : {16.0 / 9, 2.39, 1.0, 0.75})
+        for (int n : {3, 4, 8, 12}) {
+            const TransferGrid g = transfer_grid(n, a);
+            bool ok = int(g.xs.size()) == n + 1 && g.xs.front() == 0 && g.xs.back() == 1 && g.ys.front() == 0 &&
+                      g.ys.back() == 1;
+            for (std::size_t i = 1; i < g.xs.size(); ++i) ok = ok && near((g.xs[i] - g.xs[i - 1]) * a, 1.0 / n * a, 1e-12);
+            // Every full row is square: height in frame units * frame height == width of a column.
+            for (std::size_t j = 1; j + 1 < g.ys.size(); ++j) ok = ok && near(g.ys[j] - g.ys[j - 1], a / n, 1e-12);
+            ok = ok && g.ys[g.ys.size() - 1] - g.ys[g.ys.size() - 2] <= a / n + 1e-12;
+            CHECK(ok, "transfer grid %d across at %.2f", n, a);
+        }
+    CHECK(transfer_grid(0, 1.5).xs.empty() && transfer_grid(4, 0).ys.empty(), "transfer grid off");
     CHECK(aspect_name(1.5) == "1.50:1" && aspect_ratio(aspect_name(1.5)) == 1.5 && aspect_name(0) == "Off", "custom aspect names");
 }
 

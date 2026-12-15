@@ -170,6 +170,16 @@ std::string shot_name(int index) {
     return std::to_string(index / 26 + 1) + static_cast<char>('A' + index % 26);
 }
 
+TransferGrid transfer_grid(int across, double frame_aspect) {
+    TransferGrid g;
+    if (across <= 0 || !(frame_aspect > 0)) return g;
+    for (int i = 0; i <= across; ++i) g.xs.push_back(double(i) / across);
+    const double cell = frame_aspect / across;   // a cell's height as a fraction of the frame height
+    for (int j = 0; j * cell < 1 - 1e-9; ++j) g.ys.push_back(j * cell);
+    g.ys.push_back(1.0);
+    return g;
+}
+
 double aspect_ratio(std::string_view name) {
     for (const FrameAspect& fa : kFrameAspects)
         if (fa.name == name) return fa.ratio;

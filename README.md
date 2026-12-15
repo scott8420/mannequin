@@ -53,6 +53,7 @@ Joint limits always apply: an elbow can't bend backwards.
 | Camera height, side, Dutch | the Camera page (eye level, low, high, worm's-eye, bird's-eye; front, 3/4, profile, back) |
 | Front, side, back, top views | Ctrl+1 to Ctrl+4 (orthographic); Ctrl+0 back to perspective |
 | Frame guide | the Camera page: 16:9, 2.39:1, 1.85:1, 4:3, 1:1 or custom, with thirds and safe areas |
+| Transfer grid | the Camera page: square cells (3 to 16 across) over the frame, optional diagonals, for copying the drawing onto another page; PNG export can include it |
 | Overlays | horizon, vanishing points, floor grid, head ruler, landmark levels, box mode |
 | Measure | M, then click two points; Esc stops |
 | Save a shot | S, or the camera button on the shot strip; click a thumbnail to go back to it |

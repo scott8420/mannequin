@@ -523,6 +523,21 @@ Gtk::Widget& Shell::build_camera_page() {
     guides->append(*check(m_title_safe, "Title safe", false));
     box->append(*guides);
 
+    // Drawing-transfer grid: square cells over the frame, to copy the drawing
+    // onto another page by the grid method.
+    {
+        std::vector<Glib::ustring> sizes;
+        for (int n : kGridSizes) sizes.emplace_back(n == 0 ? std::string("No transfer grid") : std::format("Grid, {} squares across", n));
+        m_transfer.set_model(Gtk::StringList::create(sizes));
+        m_transfer.set_hexpand(true);
+        m_transfer.set_tooltip_text("A grid of square cells over the frame, for copying the drawing onto another page");
+        m_transfer.property_selected().signal_changed().connect(sigc::mem_fun(*this, &Shell::apply_overlays));
+        auto* row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+        row->append(m_transfer);
+        row->append(*check(m_transfer_diagonals, "Diagonals", false));
+        box->append(*row);
+    }
+
     // Drafting overlays and the measure tool.
     box->append(heading("Overlays"));
     auto* over = Gtk::make_managed<Gtk::Grid>();
@@ -634,6 +649,9 @@ void Shell::apply_overlays() {
     m_custom_ratio.set_sensitive(custom);
     o.frame_ratio = custom ? m_custom_ratio.get_value() : kFrameAspects[i].ratio;
     o.thirds = m_thirds.get_active();
+    o.transfer = kGridSizes[std::min<unsigned>(m_transfer.get_selected(), std::size(kGridSizes) - 1)];
+    o.transfer_diagonals = m_transfer_diagonals.get_active();
+    m_transfer_diagonals.set_sensitive(o.transfer > 0);
     o.action_safe = m_action_safe.get_active();
     o.title_safe = m_title_safe.get_active();
     o.horizon = m_horizon.get_active();

@@ -46,6 +46,7 @@ struct Rgba { float r, g, b, a; };
 constexpr Rgba kMask{0, 0, 0, 0.5f};
 constexpr Rgba kFrameLine{1, 1, 1, 0.75f};
 constexpr Rgba kGuideLine{1, 1, 1, 0.35f};
+constexpr Rgba kTransferLine{0.30f, 0.65f, 1.0f, 0.75f};   // a mid blue: reads on dark and on paper
 constexpr Rgba kHorizon{0.45f, 0.85f, 1.0f, 0.9f};
 constexpr Rgba kVanish{1.0f, 0.85f, 0.3f, 0.95f};
 constexpr Rgba kRuler{0.95f, 0.95f, 0.95f, 0.9f};
@@ -83,6 +84,23 @@ struct OverlayBuilder {
         quad(p.x - dx, p.y - dy, p.x + dx, p.y + dy, c);
     }
 };
+
+// The drawing-transfer grid over `r` (NDC) of a w x h pixel image.
+void add_transfer_grid(OverlayBuilder& ob, const Rect& r, int across, bool diagonals, double half_px, Rgba c) {
+    const double fw = (r.x1 - r.x0) * ob.w, fh = (r.y1 - r.y0) * ob.h;   // pixels (x2, cancels)
+    const TransferGrid g = transfer_grid(across, fw / fh);
+    auto X = [&](double u) { return r.x0 + (r.x1 - r.x0) * u; };
+    auto Y = [&](double v) { return r.y1 - (r.y1 - r.y0) * v; };   // v runs down from the top
+    for (double u : g.xs) ob.line({X(u), r.y0, 0}, {X(u), r.y1, 0}, half_px, c);
+    for (double v : g.ys) ob.line({r.x0, Y(v), 0}, {r.x1, Y(v), 0}, half_px, c);
+    if (diagonals)
+        for (std::size_t j = 1; j < g.ys.size(); ++j)
+            for (std::size_t i = 1; i < g.xs.size(); ++i) {
+                const Vec3 a{X(g.xs[i - 1]), Y(g.ys[j - 1]), 0}, b{X(g.xs[i]), Y(g.ys[j]), 0};
+                ob.line(a, b, half_px * 0.6, Rgba{c.r, c.g, c.b, c.a * 0.6f});
+                ob.line({a.x, b.y, 0}, {b.x, a.y, 0}, half_px * 0.6, Rgba{c.r, c.g, c.b, c.a * 0.6f});
+            }
+}
 
 // Projected, and in front of the camera?
 bool visible(const Camera& cam, double aspect, const Vec3& world, Vec3& ndc) {
@@ -1122,6 +1140,7 @@ void Viewport::build_overlays(std::vector<float>& v, const WorldPose& wp) {
     auto inset = [&](double k) { return Rect{fr.x0 * k, fr.y0 * k, fr.x1 * k, fr.y1 * k}; };
     if (m_overlays.action_safe) ob.rect_outline(inset(kActionSafe), 0.6, kGuideLine);
     if (m_overlays.title_safe) ob.rect_outline(inset(kTitleSafe), 0.6, kGuideLine);
+    if (m_overlays.transfer > 0) add_transfer_grid(ob, fr, m_overlays.transfer, m_overlays.transfer_diagonals, 0.6, kTransferLine);
 
     // Light handles (on the Light page): a square in the light's colour, a
     // line to where it aims; the shadow-casting key is larger.
@@ -1339,7 +1358,7 @@ int Viewport::max_render_size() {
 }
 
 Glib::RefPtr<Gdk::Texture> Viewport::render_offscreen(const Camera& cam, double view_aspect, const Rect& guide, int w,
-                                                      int h, bool transparent) {
+                                                      int h, bool transparent, bool transfer_grid) {
     if (!get_realized() || !m_body_program) return {};
     make_current();
     if (has_error()) return {};
@@ -1370,6 +1389,26 @@ Glib::RefPtr<Gdk::Texture> Viewport::render_offscreen(const Camera& cam, double 
         m_transparent = false;
         m_line_scale = 0;
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        if (transfer_grid && m_overlays.transfer > 0 && m_overlay_program) {
+            // The grid over the whole image (the image is the frame), lines ~1 px per 800.
+            std::vector<float> v;
+            OverlayBuilder ob{v, double(w), double(h)};
+            add_transfer_grid(ob, Rect{}, m_overlays.transfer, m_overlays.transfer_diagonals,
+                              std::max(0.6, std::max(w, h) / 1600.0), kTransferLine);
+            glViewport(0, 0, w, h);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            glUseProgram(m_overlay_program);
+            glBindVertexArray(m_overlay_vao);
+            glBindBuffer(GL_ARRAY_BUFFER, m_overlay_vbo);
+            glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(float)), v.data(), GL_STREAM_DRAW);
+            glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size() / 6));
+            glDisable(GL_BLEND);
+            glBindVertexArray(0);
+            glUseProgram(0);
+        }
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         std::vector<unsigned char> px(std::size_t(w) * h * 4), flipped(px.size());
         glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());

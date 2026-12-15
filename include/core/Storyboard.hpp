@@ -77,6 +77,17 @@ std::string aspect_name(double ratio);
 Mat4 crop_matrix(const Rect& r);
 constexpr double kActionSafe = 0.93, kTitleSafe = 0.90;   // SMPTE ST 2046-1
 
+// ── Transfer grid ───────────────────────────────────────────────────────────
+// The grid method for copying a drawing onto another page: square cells,
+// `across` of them over the frame's width, rows from the top down (the last
+// row may be cut short). Positions are 0..1 across and down the frame, both
+// edges included. frame_aspect = frame width / height.
+struct TransferGrid {
+    std::vector<double> xs, ys;
+};
+constexpr int kGridSizes[] = {0, 3, 4, 6, 8, 10, 12, 16};   // 0 = off
+TransferGrid transfer_grid(int across, double frame_aspect);
+
 // ── Saved shots ─────────────────────────────────────────────────────────────
 std::string shot_name(int index);   // 1A, 1B ... 1Z, 2A ...
 Shot shot_from_camera(const Camera& c, std::string name, std::string aspect);

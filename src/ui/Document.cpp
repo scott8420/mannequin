@@ -404,6 +404,10 @@ void Shell::export_png() {
     box->append(*grid);
     auto* transparent = Gtk::make_managed<Gtk::CheckButton>("Transparent background (figure only)");
     box->append(*transparent);
+    auto* grid_on = Gtk::make_managed<Gtk::CheckButton>("Include the transfer grid");
+    grid_on->set_active(m_viewport.overlays().transfer > 0);
+    grid_on->set_sensitive(m_viewport.overlays().transfer > 0);
+    box->append(*grid_on);
 
     auto* buttons = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     buttons->set_halign(Gtk::Align::END);
@@ -417,26 +421,27 @@ void Shell::export_png() {
 
     cancel->signal_clicked().connect([win] { win->close(); });
     win->signal_hide().connect([win] { Glib::signal_idle().connect_once([win] { delete win; }); });
-    go->signal_clicked().connect([this, win, all, width, transparent] {
+    go->signal_clicked().connect([this, win, all, width, transparent, grid_on] {
         const bool every = all->get_active();
         const int w = width->get_value_as_int();
         const bool clear = transparent->get_active();
+        const bool grid = grid_on->get_active();
         win->close();
         if (every) {
             auto d = Gtk::FileDialog::create();
             d->set_title("Export All Shots To");
-            d->select_folder(*this, [this, d, w, clear](const Glib::RefPtr<Gio::AsyncResult>& r) {
+            d->select_folder(*this, [this, d, w, clear, grid](const Glib::RefPtr<Gio::AsyncResult>& r) {
                 try {
-                    export_png_to(d->select_folder_finish(r)->get_path(), true, w, clear);
+                    export_png_to(d->select_folder_finish(r)->get_path(), true, w, clear, grid);
                 } catch (const Glib::Error&) {
                 }
             });
         } else {
             auto d = file_dialog("Export PNG", "PNG images", "*.png");
             d->set_initial_name(m_file.empty() ? "mannequin.png" : m_file.stem().string() + ".png");
-            d->save(*this, [this, d, w, clear](const Glib::RefPtr<Gio::AsyncResult>& r) {
+            d->save(*this, [this, d, w, clear, grid](const Glib::RefPtr<Gio::AsyncResult>& r) {
                 try {
-                    export_png_to(with_extension(d->save_finish(r)->get_path(), ".png"), false, w, clear);
+                    export_png_to(with_extension(d->save_finish(r)->get_path(), ".png"), false, w, clear, grid);
                 } catch (const Glib::Error&) {
                 }
             });
@@ -449,12 +454,12 @@ Rect Shell::guide_rect_for(const std::string& aspect) const {
     return frame_rect(m_viewport.view_aspect(), aspect_ratio(aspect));
 }
 
-void Shell::export_png_to(const fs::path& target, bool all_shots, int width, bool transparent) {
+void Shell::export_png_to(const fs::path& target, bool all_shots, int width, bool transparent, bool grid) {
     auto render = [&](const Camera& cam, const std::string& aspect, const fs::path& path) {
         const Rect fr = guide_rect_for(aspect);
         const double a = m_viewport.view_aspect() * (fr.x1 - fr.x0) / (fr.y1 - fr.y0);
         const int h = std::max(1, int(std::lround(width / a)));
-        auto tex = m_viewport.render_offscreen(cam, m_viewport.view_aspect(), fr, width, h, transparent);
+        auto tex = m_viewport.render_offscreen(cam, m_viewport.view_aspect(), fr, width, h, transparent, grid);
         if (!tex) throw std::runtime_error("the view isn't ready to render");
         if (!tex->save_to_png(path.string())) throw std::runtime_error("couldn't write " + path.string());
     };
