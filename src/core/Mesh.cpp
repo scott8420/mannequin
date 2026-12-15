@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <vector>
 
 namespace mannequin {
 namespace {
@@ -95,6 +96,43 @@ public:
         });
     }
 
+    // A lofted part: horizontal cross-sections stacked bottom to top, each a
+    // superellipse (exponent n: 2 = ellipse, larger = boxier) with half-width w
+    // and its own front (+z) and back (-z) extents. Control rows are smoothed
+    // with Catmull-Rom; the first and last rows are the poles (w unused).
+    struct Row { double y, w, front, back; };
+    void loft(J joint, const std::vector<Row>& ctl, double n, int samples = 18) {
+        auto cr = [](double p0, double p1, double p2, double p3, double t) {
+            return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t +
+                          (3 * p1 - p0 - 3 * p2 + p3) * t * t * t);
+        };
+        // Interior rows only (skip the poles), resampled evenly along the control index.
+        const int last = static_cast<int>(ctl.size()) - 1;
+        std::vector<Row> rows;
+        for (int i = 0; i < samples; ++i) {
+            const double u = 1 + (last - 2) * double(i) / (samples - 1);  // 1 .. last-1
+            const int k = std::min(static_cast<int>(u), last - 2);
+            const double t = u - k;
+            const Row &a = ctl[std::max(k - 1, 1)], &b = ctl[k], &c = ctl[k + 1], &d = ctl[std::min(k + 2, last - 1)];
+            Row r{cr(a.y, b.y, c.y, d.y, t), cr(a.w, b.w, c.w, d.w, t), cr(a.front, b.front, c.front, d.front, t),
+                  cr(a.back, b.back, c.back, d.back, t)};
+            rows.push_back(r);
+        }
+        auto sp = [n](double v) { return std::copysign(std::pow(std::fabs(v), 2.0 / n), v); };
+        const Row &south = ctl.front(), &north = ctl.back();
+        Vec3 inside{0, 0, 0};
+        for (const Row& r : rows) inside = inside + Vec3{0, r.y, 0.5 * (r.front + r.back)} * (1.0 / rows.size());
+        const int nrows = static_cast<int>(rows.size());
+        surface(joint, nrows, inside, [&](int r, double th) -> Vec3 {
+            if (r == 0) return {0, south.y, 0.5 * (south.front + south.back)};
+            if (r == nrows + 1) return {0, north.y, 0.5 * (north.front + north.back)};
+            const Row& q = rows[r - 1];
+            const double zc = 0.5 * (q.front + q.back), dz = 0.5 * (q.front - q.back);
+            const double c = std::cos(th), s = std::sin(th);
+            return {q.w * sp(std::fabs(c) < 1e-12 ? 0.0 : c), q.y, zc + dz * sp(std::fabs(s) < 1e-12 ? 0.0 : s)};
+        });
+    }
+
     // The part just built selects `j` when clicked.
     void picks(J j) {
         MeshPart& p = m_.parts.back();
@@ -122,22 +160,40 @@ Mesh build_mannequin_mesh(const Skeleton& s, const BodyParams& b) {
     const double sw = L.shoulder_width;
     const double hipHalf = P(J::HipL).x;
 
-    // ── Head, face, neck ──
-    const Vec3 headC{0, L.chin + 0.5 * H, 0.03 * H};
-    B.ellipsoid(J::Head, headC, {0.34 * H, 0, 0}, {0, 0.5 * H, 0}, {0, 0, 0.42 * H});
-    // A brow-and-nose ridge so the figure's facing reads at a glance.
-    B.ellipsoid(J::Head, {0, L.chin + 0.42 * H, 0.40 * H}, {0.07 * H, 0, 0}, {0, 0.16 * H, 0}, {0, 0, 0.07 * H});
+    // ── Head, neck ──
+    // A carved egg like a wooden mannequin's: a full cranium that sweeps back,
+    // a narrower jaw and a small chin, and a nose ridge so the facing reads.
+    {
+        // y in heads above the chin; half-width, front and back z in heads.
+        static constexpr double kHead[][4] = {
+            {0.00, 0.00, 0.24, 0.24},   // under the chin (pole)
+            {0.03, 0.11, 0.33, 0.08},
+            {0.10, 0.19, 0.38, -0.10},  // jaw line runs back and up toward the ear
+            {0.22, 0.25, 0.41, -0.25},
+            {0.38, 0.30, 0.43, -0.35},
+            {0.55, 0.325, 0.43, -0.40},
+            {0.70, 0.33, 0.41, -0.42},
+            {0.83, 0.30, 0.34, -0.39},
+            {0.92, 0.24, 0.24, -0.31},
+            {0.975, 0.14, 0.12, -0.18},
+            {1.00, 0.00, -0.03, -0.03},  // crown (pole)
+        };
+        std::vector<Builder::Row> rows;
+        for (const auto& r : kHead) rows.push_back({L.chin + r[0] * H, r[1] * H, r[2] * H, r[3] * H});
+        B.loft(J::Head, rows, 2.2, 20);
+        B.ellipsoid(J::Head, {0, L.chin + 0.36 * H, 0.40 * H}, {0.05 * H, 0, 0}, {0, 0.12 * H, 0}, {0, 0, 0.065 * H});
+    }
     const double neckR = 0.03 * S * g * (0.92 + 0.08 * b.build);
     B.capsule(J::Neck, P(J::Neck), P(J::Head), neckR, neckR * 0.9);
 
-    // ── Torso: rib cage (an egg, broad at the shoulders), abdomen, pelvis ──
+    // ── Torso: abdomen and pelvis here; the rib cage block after the limb sizes ──
     const double chestY = P(J::Chest).y, shoulderY = L.shoulder, abdY = P(J::Abdomen).y;
     const double ribHalfW = 0.5 * sw * (0.80 - 0.05 * fem) * std::sqrt(g);
-    const double ribTop = shoulderY + 0.03 * S, ribBot = abdY + 0.25 * (chestY - abdY);
-    B.ellipsoid(J::Chest, {0, 0.5 * (ribTop + ribBot), 0.005 * S},
-                {ribHalfW, 0, 0}, {0, 0.5 * (ribTop - ribBot), 0}, {0, 0, ribHalfW * 0.58 * g}, 0.28);
+    const double ribBot = abdY + 0.25 * (chestY - abdY);
     const double pelvisHalfW = (hipHalf + 0.05 * S * g) * (0.97 + 0.08 * fem);
-    const double waistHalfW = std::max(ribHalfW * (0.70 - 0.08 * fem), pelvisHalfW * 0.85);
+    // The waist tucks inside the rib cage's lower rim, whatever the hips do.
+    const double waistHalfW = std::min(std::max(ribHalfW * (0.70 - 0.08 * fem), pelvisHalfW * 0.85),
+                                       0.85 * std::min(ribHalfW, 0.70 * P(J::ShoulderL).x));
     B.ellipsoid(J::Abdomen, {0, abdY + 0.35 * (chestY - abdY), 0},
                 {waistHalfW, 0, 0}, {0, 0.55 * (chestY - abdY), 0}, {0, 0, waistHalfW * 0.68 * g});
     const double pelvisTop = abdY + 0.02 * S, pelvisBot = L.hip - 0.065 * S;
@@ -149,6 +205,32 @@ Mesh build_mannequin_mesh(const Skeleton& s, const BodyParams& b) {
     const double thigh = L.hip - L.knee, shin = L.knee - L.ankle, foot = L.foot_length;
     const double armK = g * (0.9 + 0.15 * b.build);
     const double legK = g * (0.95 + 0.08 * fem);
+
+    // Rib cage: a carved block, broad and square across the shoulders, with
+    // the shoulder balls seated in sockets at its upper corners (as on a
+    // wooden mannequin), narrowing to the waist and rounding over to the neck.
+    {
+        const Vec3 sh = P(J::ShoulderL);
+        const double rBall = 0.17 * upper * armK * 1.15;
+        const double wSh = sh.x - 0.22 * rBall;           // flank at shoulder height: the ball half sinks in
+        const double D = std::max(ribHalfW * 0.58 * g, 0.8 * rBall);  // half-depth
+        const double bot = ribBot, top = shoulderY + 0.03 * S;
+        auto Y = [&](double t) { return bot + (top - bot) * t; };
+        const double tSh = (sh.y - bot) / (top - bot);
+        const double wLo = std::min(ribHalfW, wSh * 0.74);
+        const std::vector<Builder::Row> rows = {
+            {Y(0.00), 0, 0.60 * D, -0.60 * D},
+            {Y(0.04), 0.80 * wLo, 0.80 * D, -0.80 * D},
+            {Y(0.20), 0.95 * wLo, 0.98 * D, -0.92 * D},
+            {Y(0.45), 1.00 * wLo, 1.05 * D, -0.98 * D},
+            {Y(tSh - 0.22), 0.4 * wLo + 0.6 * wSh, 1.00 * D, -1.00 * D},
+            {Y(tSh - 0.05), wSh, 0.92 * D, -0.95 * D},
+            {Y(tSh + 0.08), 0.92 * wSh, 0.80 * D, -0.86 * D},
+            {Y(0.97), 0.55 * wSh, 0.50 * D, -0.58 * D},
+            {Y(1.00), 0, 0.00 * D, -0.05 * D},
+        };
+        B.loft(J::Chest, rows, 2.8, 22);
+    }
 
     for (int side : {+1, -1}) {
         const bool left = side > 0;
@@ -162,7 +244,9 @@ Mesh build_mannequin_mesh(const Skeleton& s, const BodyParams& b) {
         // Arm: shoulder ball (rides on the clavicle), upper arm, elbow ball, forearm, wrist ball, mitten.
         const double rUpper = 0.17 * upper * armK, rElbow = 0.12 * upper * armK;
         const double rFore = 0.15 * fore * armK, rWrist = 0.10 * fore * armK;
-        B.sphere(clav, sh, rUpper * 1.12);
+        // Shoulder ball, seated in the chest block's socket.
+        const double rBall = rUpper * 1.15;
+        B.sphere(clav, sh, rBall);
         B.picks(shoulder);
         B.capsule(shoulder, sh + (el - sh) * 0.12, el - (el - sh) * 0.08, rUpper, rElbow);
         B.sphere(elbow, el, rElbow * 1.05);
