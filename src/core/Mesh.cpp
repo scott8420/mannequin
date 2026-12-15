@@ -526,12 +526,12 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
     // The rib cage is a full volume: out to the arm's inner edge at the
     // armpit, under the deltoid at the shoulder's corner, deep front to back.
     const double wArm = shL.x - 0.95 * rCap;   // the armpit
-    const double wSh = shL.x - 0.40 * rCap;    // the shoulder's corner, under the deltoid
+    const double wSh = shL.x - 0.08 * rCap;    // the shoulder: the chest carries it out over the arm's ball
     const double wLo = wArm * (0.86 - 0.08 * fem);   // the ribs' lower edge
     const double D = std::max(ribHalfW * 0.68 * g, 1.05 * rCap);
     const double ribBot = abdY + 0.48 * (chestY - abdY);   // the chest piece ends at the lower ribs
     {
-        const double bot = ribBot, top = shoulderY + 0.05 * S;
+        const double bot = ribBot, top = shoulderY + 0.075 * S;   // the top rises into the neck
         const double h = top - bot;
         auto Y = [&](double t) { return bot + h * t; };
         const double tSh = (shL.y - bot) / h;
@@ -543,24 +543,25 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
             {Y(0.10), 1.00 * wLo, 0.90 * D, -0.88 * D},
             {Y(0.40), 0.5 * (wLo + wArm), 1.00 * D, -0.98 * D},       // the lats
             {Y(tSh - 0.16), wArm, 1.02 * D, -1.00 * D},               // the armpits
-            {Y(tSh), wSh, 0.90 * D, -0.96 * D},                        // the shoulders' corners
+            {Y(tSh - 0.04), wSh, 0.92 * D, -0.96 * D},                 // the shoulders, out over the arms
+            {Y(tSh + 0.14 * (1 - tSh)), 0.95 * wSh, 0.76 * D, -0.88 * D},   // their tops, nearly level
             // The trapezius flows from the shoulders up into the neck.
-            {Y(tSh + 0.30 * (1 - tSh)), 0.70 * wSh + 0.3 * neckR, 0.62 * D, -0.80 * D},
-            {Y(tSh + 0.60 * (1 - tSh)), 0.38 * wSh + 0.8 * neckR, 0.42 * D, -0.60 * D},
-            {Y(tSh + 0.85 * (1 - tSh)), 0.12 * wSh + 1.25 * neckR, 0.30 * D, -0.42 * D},
-            {Y(0.975), 1.35 * neckR, 0.24 * D, -0.32 * D},
-            {Y(1.00), 0, 0.05 * D, -0.15 * D},
+            {Y(tSh + 0.34 * (1 - tSh)), 0.78 * wSh + 0.2 * neckR, 0.58 * D, -0.78 * D},
+            {Y(tSh + 0.62 * (1 - tSh)), 0.45 * wSh + 0.8 * neckR, 0.40 * D, -0.60 * D},
+            // The collarbones' slope tapers up into the neck: no shelf, no collar.
+            {Y(tSh + 0.82 * (1 - tSh)), 0.16 * wSh + 1.15 * neckR, 0.24 * D + 0.5 * neckR, -0.36 * D - 0.4 * neckR},
+            {Y(0.96), 1.12 * neckR, 1.10 * neckR, -1.20 * neckR},
+            {Y(1.00), 0, 0.5 * neckR, -0.6 * neckR},
         };
         const double pecY = Y(tSh - 0.36), bustY = Y(tSh - 0.33), clavY = Y(tSh + 0.02);
         const double pec = (0.12 + 0.12 * masc) * (1 - 0.65 * fem);
         std::vector<Blob> bl = {
-            muscle(pecY, kFront + 0.50, 0.13 * h, 0.40, pec),                 // pectorals
-            muscle(pecY, kFront - 0.50, 0.13 * h, 0.40, pec),
-            groove(pecY - 0.13 * h, kFront + 0.50, 0.035 * h, 0.45, 0.05 * tone),   // their lower edge
-            groove(pecY - 0.13 * h, kFront - 0.50, 0.035 * h, 0.45, 0.05 * tone),
-            groove(pecY, kFront, 0.25 * h, 0.06, 0.045),                      // sternum
-            groove(pecY + 0.04 * h, kFront + 1.02, 0.14 * h, 0.08, 0.05 * tone),   // pec / deltoid line
-            groove(pecY + 0.04 * h, kFront - 1.02, 0.14 * h, 0.08, 0.05 * tone),
+            // The pectorals: broad flat plates from the sternum out to the
+            // shoulders, rising toward them, as on the figure.
+            {pecY + 0.02 * h, kFront, 0.14 * h, 1.00, 0.75 * pec, 4.0},
+            {pecY + 0.10 * h, kFront + 1.05, 0.13 * h, 0.40, 0.5 * pec, 2.0},
+            {pecY + 0.10 * h, kFront - 1.05, 0.13 * h, 0.40, 0.5 * pec, 2.0},
+            groove(pecY, kFront, 0.22 * h, 0.05, 0.025),                      // sternum
             muscle(clavY, kFront + 0.50, 0.03 * h, 0.30, 0.03),               // collarbones
             muscle(clavY, kFront - 0.50, 0.03 * h, 0.30, 0.03),
             groove(clavY + 0.02 * h, kFront, 0.04 * h, 0.12, 0.05),           // the notch between them
@@ -695,9 +696,9 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
             const Vec3 a = sh, c = el;
             const double len = length(c - a);
             part(shoulder, a, c, out,
-                 pivot_prof(len, 1.06 * rCap, {{0.14, 1.06 * rUpper}, {0.32, 0.98 * rUpper}, {0.66, 0.80 * rUpper}, {0.90, 0.98 * rElbow}},
+                 pivot_prof(len, 0.88 * rCap, {{0.14, 1.02 * rUpper}, {0.32, 0.98 * rUpper}, {0.66, 0.80 * rUpper}, {0.90, 0.98 * rElbow}},
                             rElbow),
-                 {muscle(0.10, 0.0, 0.16, 0.85, 0.15 * tone + 0.06),           // deltoid, side
+                 {muscle(0.15, 0.0, 0.17, 0.95, 0.18 * tone + 0.07),           // deltoid, side
                   muscle(0.12, kFront * 0.6, 0.14, 0.50, 0.12 * tone),          // and front
                   muscle(0.12, kBack * 0.6, 0.14, 0.50, 0.11 * tone),           // and back
                   groove(0.34, 0.0, 0.06, 1.6, 0.06 * tone),                    // the deltoid's lower edge
