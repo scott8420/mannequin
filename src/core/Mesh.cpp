@@ -447,20 +447,25 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
         }
         B.loft(joint, rows, n, samples, a, U, X, Z, bl, around, warp);
     };
-    // A round section through (t, r) points, with a bevelled cap at each end
-    // so the cut between parts reads as a groove.
-    auto round_prof = [](const std::vector<std::pair<double, double>>& pts, double flat = 1.0, double cap = 1.0) {
+    // A piece that turns about pivots at both ends (t = 0 and t = 1): each end
+    // is a dome centred on its pivot, so it turns in place inside the
+    // neighbouring piece and the joint never opens. pts are (t, radius) between.
+    auto pivot_prof = [](double len, double R0, const std::vector<std::pair<double, double>>& pts, double R1,
+                         double flat = 1.0) {
         std::vector<std::array<double, 4>> out;
-        const auto& f = pts.front();
-        const auto& l = pts.back();
         auto ring = [&](double t, double r) { out.push_back({t, r * flat, r, -r}); };
-        out.push_back({f.first - 0.04 * cap, 0, 0, 0});
-        ring(f.first - 0.032 * cap, 0.62 * f.second);
-        ring(f.first - 0.016 * cap, 0.90 * f.second);
+        constexpr int kDome = 6;
+        for (int i = 0; i < kDome; ++i) {
+            const double a = 0.5 * kPi * (1.0 - double(i) / kDome);
+            ring(-R0 * std::sin(a) / len, R0 * std::cos(a));
+        }
+        ring(0.0, R0);
         for (const auto& [t, r] : pts) ring(t, r);
-        ring(l.first + 0.016, 0.90 * l.second);
-        ring(l.first + 0.032, 0.62 * l.second);
-        out.push_back({l.first + 0.04, 0, 0, 0});
+        ring(1.0, R1);
+        for (int i = 1; i <= kDome; ++i) {
+            const double a = 0.5 * kPi * double(i) / kDome;
+            ring(1.0 + R1 * std::sin(a) / len, R1 * std::cos(a));
+        }
         return out;
     };
     // A muscle (sharp-edged swell) and a groove (narrow hollow).
@@ -502,8 +507,9 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
     // Neck: a column with the neck muscles running to the throat.
     const double neckR = 0.021 * S * g * (0.88 + 0.12 * masc);
     {
-        const Vec3 a = P(J::Neck) + Vec3{0, -0.03 * S, -0.004 * S}, c = P(J::Head) + Vec3{0, 0.22 * H, -0.03 * H};
-        part(J::Neck, a, c, {1, 0, 0}, round_prof({{0.0, neckR * 1.14}, {0.45, neckR}, {1.0, neckR * 0.92}}, 1.05),
+        const Vec3 a = P(J::Neck), c = P(J::Head);
+        part(J::Neck, a, c, {1, 0, 0},
+             pivot_prof(length(c - a), 1.25 * neckR, {{0.15, 1.12 * neckR}, {0.5, neckR}, {0.85, 0.95 * neckR}}, 1.0 * neckR, 1.05),
              {muscle(0.55, kFront, 0.12, 0.20, 0.06 * masc),                    // Adam's apple
               muscle(0.35, kFront + 0.75, 0.40, 0.22, 0.09),                   // neck muscles
               muscle(0.35, kFront - 0.75, 0.40, 0.22, 0.09),
@@ -527,8 +533,10 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
         auto Y = [&](double t) { return bot + h * t; };
         const double tSh = (shL.y - bot) / h;
         const std::vector<Row> rows = {
-            {Y(0.00), 0, 0.50 * D, -0.50 * D},
-            {Y(0.025), 0.80 * wLo, 0.74 * D, -0.74 * D},
+            // A lip at the bottom: the chest is a shell the waist slides up into.
+            {bot - 0.007 * S, 0, 0.40 * D, -0.40 * D},
+            {bot - 0.005 * S, 0.66 * wLo, 0.62 * D, -0.62 * D},
+            {bot, 0.95 * wLo, 0.84 * D, -0.82 * D},
             {Y(0.10), 1.00 * wLo, 0.88 * D, -0.86 * D},
             {Y(0.42), 0.55 * wLo + 0.45 * wSh, 0.98 * D, -0.95 * D},
             {Y(tSh - 0.10), wSh, 0.98 * D, -0.98 * D},
@@ -562,10 +570,15 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
             groove(Y(0.62), kBack - 0.26, 0.20 * h, 0.07, 0.04 * tone),
             muscle(Y(0.72), kBack, 0.22 * h, 0.20, 0.05 * tone),              // the trapezius' diamond
             groove(Y(0.45), kBack, 0.55 * h, 0.06, 0.08),                     // spine
-            muscle(bustY + 0.12 * h, kFront + 0.42, 0.14 * h, 0.36, 0.16 * fem),   // the breasts' upper slope
-            muscle(bustY + 0.12 * h, kFront - 0.42, 0.14 * h, 0.36, 0.16 * fem),
-            groove(bustY - 0.10 * h, kFront + 0.44, 0.04 * h, 0.30, 0.03 * fem),   // the fold under them
-            groove(bustY - 0.10 * h, kFront - 0.44, 0.04 * h, 0.30, 0.03 * fem),
+            // The breasts, sculpted into the shell: a long slope above, full below.
+            {bustY + 0.02 * h, kFront + 0.46, 0.13 * h, 0.30, 0.42 * fem, 2.3},
+            {bustY + 0.02 * h, kFront - 0.46, 0.13 * h, 0.30, 0.42 * fem, 2.3},
+            {bustY - 0.05 * h, kFront + 0.48, 0.07 * h, 0.26, 0.14 * fem, 2.0},
+            {bustY - 0.05 * h, kFront - 0.48, 0.07 * h, 0.26, 0.14 * fem, 2.0},
+            muscle(bustY + 0.14 * h, kFront + 0.42, 0.12 * h, 0.40, 0.06 * fem),   // their upper slope
+            muscle(bustY + 0.14 * h, kFront - 0.42, 0.12 * h, 0.40, 0.06 * fem),
+            groove(bustY - 0.13 * h, kFront + 0.46, 0.03 * h, 0.30, 0.04 * fem),   // the fold under them
+            groove(bustY - 0.13 * h, kFront - 0.46, 0.03 * h, 0.30, 0.04 * fem),
         };
         // The cut under the chest arches up in front, along the ribs.
         const double arch = 0.13 * h;
@@ -576,16 +589,6 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
                    const double front = std::clamp(z / D, 0.0, 1.0);
                    y += arch * fall * across * front;
                });
-        // Breasts: round forms set into the chest's front, high and apart,
-        // growing with a feminine build (hidden inside the chest when masculine).
-        if (fem > 0.05) {
-            const double r = (0.30 + 0.50 * fem) * 0.5 * (wSh + wLo) * 0.60;
-            for (double sx : {1.0, -1.0}) {
-                const double a = sx * 0.32, ca = std::cos(a), sa = std::sin(a);
-                const Vec3 c{sx * 0.45 * (0.5 * (wSh + wLo)), bustY + 0.03 * h, 0.86 * D - 0.30 * r};
-                B.ellipsoid(J::Chest, c, Vec3{ca, 0, -sa} * r, Vec3{0, 0.88 * r, 0}, Vec3{sa, 0, ca} * (0.98 * r), -0.18);
-            }
-        }
     }
 
     // ── Abdomen: the waist, the abdominals in three pairs, the obliques ──
@@ -593,17 +596,26 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
     const double waistHalfW = std::min(1.15 * wLo, pelvisHalfW * (0.88 - 0.18 * fem));
     const double pelvisTop = abdY - 0.022 * S;   // the pelvis starts lower: a short piece, like the figure's
     {
-        const double bot = pelvisTop - 0.010 * S, top = ribBot + 0.05 * S;   // its top hides in the chest
+        // The waist is a core with a dome at each end, centred on the joint it
+        // turns about: the lower in the pelvis (the abdomen's own pivot), the
+        // upper in the chest (the chest's pivot). Bent or twisted, it slides
+        // under the chest's lip and into the pelvis and never shows a gap.
         const double w = waistHalfW, d = w * 0.74 * g, wt = 0.97 * wLo, dt = 0.80 * D;
-        const std::vector<Row> rows = {
-            {bot, 0, 0.5 * d, -0.5 * d},
-            {bot + 0.004 * S, 0.84 * w, 0.84 * d, -0.84 * d},
-            {bot + 0.014 * S, w, d, -d},
-            {bot + 0.40 * (top - bot), (0.97 - 0.06 * fem) * w, 1.02 * d, -(0.98 - 0.12 * fem) * d},
-            {top - 0.016 * S, wt, dt, -0.95 * dt},
-            {top - 0.004 * S, 0.86 * wt, 0.86 * dt, -0.82 * dt},
-            {top, 0, 0.5 * dt, -0.5 * dt},
-        };
+        const double lowC = abdY, lowR = 0.055 * S, topC = chestY, topR = std::max(0.06 * S, 1.25 * (chestY - ribBot));
+        const double bot = pelvisTop, top = ribBot;   // the part that shows
+        std::vector<Row> rows;
+        constexpr int kDome = 6;
+        for (int i = 0; i < kDome; ++i) {
+            const double a = 0.5 * kPi * (1.0 - double(i) / kDome), c = std::cos(a);
+            rows.push_back({lowC - lowR * std::sin(a), c * w, c * d, -c * d});
+        }
+        rows.push_back({lowC, w, d, -d});
+        rows.push_back({lowC + 0.40 * (top - lowC), (0.97 - 0.06 * fem) * w, 1.02 * d, -(0.98 - 0.12 * fem) * d});
+        rows.push_back({topC - 0.5 * (topC - top), 0.5 * (w + wt), 0.5 * (d + dt), -0.5 * (d + 0.95 * dt)});
+        for (int i = 0; i <= kDome; ++i) {
+            const double a = 0.5 * kPi * double(i) / kDome, c = std::cos(a);
+            rows.push_back({topC + topR * std::sin(a), c * wt, c * dt, -c * 0.95 * dt});
+        }
         const double h = top - bot, ab = 0.02 + 0.085 * masc;   // a woman's belly stays smooth
         std::vector<Blob> bl;
         for (double t : {0.30, 0.55, 0.80})
@@ -617,7 +629,7 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
         bl.push_back(groove(bot + 0.5 * h, kBack, 0.6 * h, 0.09, 0.05));             // the spine's groove
         bl.push_back(muscle(bot + 0.5 * h, kBack + 0.30, 0.5 * h, 0.18, 0.05));      // the muscles beside it
         bl.push_back(muscle(bot + 0.5 * h, kBack - 0.30, 0.5 * h, 0.18, 0.05));
-        B.loft(J::Abdomen, rows, 2.3, 34, {}, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}, bl, 72);
+        B.loft(J::Abdomen, rows, 2.3, 48, {}, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}, bl, 72);
     }
 
     // ── Pelvis: short, from the belly's base to the crotch; glutes behind ──
@@ -629,11 +641,13 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
             {crotch, 0, 0.28 * d, -0.30 * d},
             {crotch + 0.004 * S, 0.34 * w, 0.62 * d, -0.70 * d},
             {crotch + 0.016 * S, 0.52 * w, 0.82 * d, -(0.98 + 0.16 * fem) * d},
-            {hipY, 0.86 * w, 0.92 * d, -(1.08 + 0.12 * fem) * d},
+            {hipY, 0.92 * w, 0.92 * d, -(1.08 + 0.12 * fem) * d},
             {hipY + 0.50 * (top - hipY), std::min(0.94 * w, 1.12 * waistHalfW), 0.98 * d, -(1.02 + 0.06 * fem) * d},
-            {top - 0.010 * S, wTop, 0.92 * d, -0.90 * d},
-            {top - 0.002 * S, 0.84 * wTop, 0.76 * d, -0.74 * d},
-            {top, 0, 0.40 * d, -0.40 * d},
+            {top - 0.008 * S, wTop, 0.92 * d, -0.90 * d},
+            // A lip at the top, like the chest's: the waist turns inside it.
+            {top, 0.96 * wTop, 0.88 * d, -0.86 * d},
+            {top + 0.004 * S, 0.62 * wTop, 0.60 * d, -0.58 * d},
+            {top + 0.006 * S, 0, 0.30 * d, -0.30 * d},
         };
         const double h = top - crotch;
         const std::vector<Blob> bl = {
@@ -663,64 +677,49 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
     for (int side : {+1, -1}) {
         const bool left = side > 0;
         auto pick = [&](J l, J r) { return left ? l : r; };
-        const J clav = pick(J::ClavicleL, J::ClavicleR), shoulder = pick(J::ShoulderL, J::ShoulderR),
+        const J shoulder = pick(J::ShoulderL, J::ShoulderR),
                 elbow = pick(J::ElbowL, J::ElbowR), wrist = pick(J::WristL, J::WristR),
                 hip = pick(J::HipL, J::HipR), knee = pick(J::KneeL, J::KneeR),
                 ankle = pick(J::AnkleL, J::AnkleR), toe = pick(J::ToeL, J::ToeR);
         const Vec3 sh = P(shoulder), el = P(elbow), wr = P(wrist), hp = P(hip), kn = P(knee), an = P(ankle), to = P(toe);
         const Vec3 out{double(side), 0, 0};
-        auto toward = [](const Vec3& a, const Vec3& c, double d) { return a + normalize(c - a) * d; };
 
-        // Shoulder ball in the chest's socket (rides on the clavicle, selects the shoulder).
-        B.sphere(clav, sh, rCap * 0.80);
-        B.picks(shoulder);
-
-        // Upper arm: the deltoid's three heads over the top, biceps in front,
-        // triceps behind, the groove between them on the outside.
+        // Upper arm: its top is a dome about the shoulder joint, the ball the
+        // deltoid wraps; it turns in place against the chest. The deltoid's
+        // three heads over it, biceps in front, triceps behind.
         {
-            // The deltoid caps the shoulder ball, as on the figure.
-            const Vec3 a = toward(sh, el, -0.55 * rCap), c = toward(el, sh, 0.55 * rElbow);
+            const Vec3 a = sh, c = el;
+            const double len = length(c - a);
             part(shoulder, a, c, out,
-                 {{-0.02, 0, 0, 0}, {0.0, 0.62 * rCap, 0.62 * rCap, -0.62 * rCap}, {0.05, 0.95 * rCap, 0.92 * rCap, -0.92 * rCap},
-                  {0.14, 1.06 * rUpper, 1.04 * rUpper, -1.04 * rUpper}, {0.30, 1.00 * rUpper, 1.0 * rUpper, -1.0 * rUpper},
-                  {0.64, 0.80 * rUpper, 0.80 * rUpper, -0.80 * rUpper}, {1.0, 1.10 * rElbow, 1.15 * rElbow, -1.15 * rElbow},
-                  {1.016, 1.0 * rElbow, 1.04 * rElbow, -1.04 * rElbow}, {1.032, 0.7 * rElbow, 0.72 * rElbow, -0.72 * rElbow},
-                  {1.04, 0, 0, 0}},
-                 {muscle(0.16, 0.0, 0.14, 0.80, 0.12 * tone + 0.05),           // deltoid, side
-                  muscle(0.16, kFront * 0.6, 0.13, 0.45, 0.12 * tone),          // and front
-                  muscle(0.16, kBack * 0.6, 0.13, 0.45, 0.10 * tone),           // and back
-                  groove(0.36, 0.0, 0.06, 1.6, 0.07 * tone),                    // the deltoid's lower edge
-                  muscle(0.60, kFront, 0.17, 0.50, 0.16 + 0.16 * masc),         // biceps
-                  muscle(0.48, kBack, 0.22, 0.55, 0.14 + 0.10 * masc),          // triceps
-                  groove(0.60, 0.15, 0.22, 0.12, 0.08 * tone),                  // between them, outside
-                  groove(0.60, kPi - 0.15, 0.22, 0.12, 0.05 * tone)},           // and inside
-                 2.1, 34, 48);
+                 pivot_prof(len, 1.06 * rCap, {{0.14, 1.06 * rUpper}, {0.32, 0.98 * rUpper}, {0.66, 0.80 * rUpper}, {0.90, 0.98 * rElbow}},
+                            rElbow),
+                 {muscle(0.10, 0.0, 0.16, 0.85, 0.15 * tone + 0.06),           // deltoid, side
+                  muscle(0.12, kFront * 0.6, 0.14, 0.50, 0.12 * tone),          // and front
+                  muscle(0.12, kBack * 0.6, 0.14, 0.50, 0.11 * tone),           // and back
+                  groove(0.34, 0.0, 0.06, 1.6, 0.06 * tone),                    // the deltoid's lower edge
+                  muscle(0.58, kFront, 0.17, 0.50, 0.14 + 0.16 * masc),         // biceps
+                  muscle(0.48, kBack, 0.22, 0.55, 0.12 + 0.10 * masc),          // triceps
+                  groove(0.58, 0.15, 0.22, 0.12, 0.07 * tone),                  // between them, outside
+                  groove(0.58, kPi - 0.15, 0.22, 0.12, 0.05 * tone)},           // and inside
+                 2.1, 40, 48);
         }
-        // Elbow: a double hinge, one knuckle on each side of the joint.
+        // Forearm: a dome about the elbow (the upper arm's end turns inside
+        // it), full below the elbow, flattening to the wrist, a dome about the
+        // wrist that the hand's socket takes.
         {
-            const Vec3 d = normalize(wr - el);
-            B.sphere(shoulder, el - d * (0.42 * rElbow), 0.86 * rElbow);
-            B.picks(elbow);
-            B.sphere(elbow, el + d * (0.30 * rElbow), 0.84 * rElbow);
-        }
-        // Forearm: full below the elbow, tapering and flattening to the wrist.
-        {
-            const Vec3 a = toward(el, wr, 0.45 * rElbow), c = toward(wr, el, 0.55 * rWrist);
+            const Vec3 a = el, c = wr;
+            const double len = length(c - a);
             part(elbow, a, c, out,
-                 {{-0.04, 0, 0, 0}, {-0.032, 0.62 * rFore, 0.62 * rFore, -0.6 * rFore}, {-0.016, 0.9 * rFore, 0.9 * rFore, -0.86 * rFore},
-                  {0.0, 0.98 * rFore, rFore, -0.95 * rFore}, {0.25, 1.00 * rFore, 1.02 * rFore, -0.92 * rFore},
-                  {0.68, 0.62 * rFore, 0.85 * rWrist * 1.25, -0.8 * rWrist * 1.25},
-                  {1.0, 0.80 * rWrist, 1.15 * rWrist, -1.10 * rWrist}, {1.016, 0.72 * rWrist, 1.04 * rWrist, -0.99 * rWrist},
-                  {1.032, 0.50 * rWrist, 0.72 * rWrist, -0.68 * rWrist}, {1.04, 0, 0, 0}},
-                 {muscle(0.22, kFront * 0.45, 0.17, 0.42, 0.28 * tone + 0.05),   // brachioradialis
-                  muscle(0.25, kPi * 0.82, 0.19, 0.48, 0.18 * tone),             // flexors
-                  muscle(0.25, kBack * 0.5, 0.20, 0.42, 0.10 * tone),            // extensors
+                 pivot_prof(len, 1.04 * rElbow, {{0.12, 0.98 * rFore}, {0.28, 1.0 * rFore}, {0.68, 0.72 * rFore}, {0.92, 1.05 * rWrist}},
+                            rWrist),
+                 {muscle(0.24, kFront * 0.45, 0.17, 0.42, 0.24 * tone + 0.05),   // brachioradialis
+                  muscle(0.27, kPi * 0.82, 0.19, 0.48, 0.16 * tone),             // flexors
+                  muscle(0.27, kBack * 0.5, 0.20, 0.42, 0.10 * tone),            // extensors
+                  muscle(0.00, kBack, 0.06, 0.40, 0.10),                         // the elbow's point
                   groove(0.45, kFront * 0.05, 0.30, 0.10, 0.05 * tone),
                   groove(0.40, kPi * 0.95, 0.25, 0.10, 0.04 * tone)},
-                 2.2, 30, 48);
+                 2.2, 36, 48);
         }
-        // Wrist: a small ball.
-        B.sphere(wrist, wr, 0.78 * rWrist);
 
         // Hand: a palm block, four two-piece finger blocks with a relaxed
         // curl toward the palm, and a thumb in front. Palm toward the body.
@@ -763,55 +762,47 @@ Mesh build_anatomical_mesh(const Skeleton& s, const BodyParams& b) {
             }
         }
 
-        // Leg: a hip ball sunk in the pelvis; a thigh whose top rises over the
-        // hip on the outside, as on the figure; a knee joint with its cap; a
-        // calf; an ankle ball and a shoe-like foot.
-        B.sphere(hip, hp, rThigh * 0.62);
+        // Leg. The thigh's top is a dome about the hip joint, under the brief
+        // and the glutes; raised or spread, it turns in place and slides under
+        // them. Its lower end is a dome about the knee, which the shin's top
+        // cups, with the kneecap in front; the shin ends in a dome about the
+        // ankle that sits in the foot.
         {
-            const Vec3 a = toward(hp, kn, -0.30 * rThigh), c = toward(kn, hp, 0.62 * rKnee);
+            const Vec3 a = hp, c = kn;
+            const double len = length(c - a);
             part(hip, a, c, out,
-                 round_prof({{0.0, rThigh * 0.86}, {0.14, rThigh * 0.98}, {0.30, rThigh * 0.95}, {0.66, rThigh * 0.72},
-                             {1.0, rKnee * 1.10}}, 0.98, 2.6),
-                 {{0.10, 0.10, 0.16, 0.80, 0.06 + 0.05 * fem, 2.4},            // over the hip, outside
+                 pivot_prof(len, 0.92 * rThigh, {{0.12, rThigh}, {0.34, 0.94 * rThigh}, {0.68, 0.72 * rThigh}, {0.90, 1.02 * rKnee}},
+                            rKnee, 0.98),
+                 {{0.06, 0.10, 0.12, 0.80, 0.05 + 0.05 * fem, 2.4},            // over the hip, outside
                   muscle(0.48, kFront, 0.24, 0.42, 0.10 * tone + 0.03),         // rectus femoris
                   muscle(0.50, 0.55, 0.26, 0.42, 0.12 * tone),                  // vastus lateralis
-                  muscle(0.83, kPi - 0.70, 0.11, 0.36, 0.20 * tone),            // vastus medialis
+                  muscle(0.82, kPi - 0.70, 0.11, 0.36, 0.18 * tone),            // vastus medialis
                   groove(0.50, kFront * 0.62, 0.30, 0.08, 0.04 * tone),
                   groove(0.30, kPi - 0.35, 0.40, 0.10, 0.04 * tone),            // the sartorius line
                   muscle(0.45, kBack, 0.28, 0.55, 0.08 * tone),                 // hamstrings
                   groove(0.55, kBack, 0.30, 0.07, 0.03 * tone),
-                  muscle(0.16, kPi, 0.18, 0.45, 0.06)},                         // adductors
-                 2.1, 36, 56,
-                 // The top is cut on a slant, high over the hip outside and low at
-                 // the crotch, so the pelvis reads as a short brief.
-                 [len = length(kn - hp)](double& x, double& y, double&) {
-                     const double fall = std::clamp(1.0 - y / (0.32 * len), 0.0, 1.0);
-                     y -= 0.55 * x * fall * fall * (3 - 2 * fall);
-                 });
+                  muscle(0.18, kPi, 0.18, 0.45, 0.06)},                         // adductors
+                 2.1, 44, 56);
         }
         {
-            // A double hinge, and the kneecap as its own plate in front.
-            const double bK = rKnee * 0.92;
-            const Vec3 d = normalize(an - kn);
-            B.ellipsoid(hip, kn - d * (0.40 * bK), {bK * side, 0, 0}, {0, 0.75 * bK, 0}, {0, 0, bK});
-            B.picks(knee);
-            B.ellipsoid(knee, kn + d * (0.30 * bK), {bK * side, 0, 0}, {0, 0.75 * bK, 0}, {0, 0, bK});
-            B.ellipsoid(knee, kn + Vec3{0, 0.05 * bK, 0.80 * bK}, {0.80 * bK * side, 0, 0}, {0, 1.05 * bK, 0}, {0, 0, 0.40 * bK});
-        }
-        {
-            const Vec3 a = toward(kn, an, 0.55 * rKnee), c = toward(an, kn, 0.95 * rAnkle);
+            const Vec3 a = kn, c = an;
+            const double len = length(c - a);
             part(knee, a, c, out,
-                 round_prof({{0.0, rShin * 0.90}, {0.25, rShin * 0.94}, {0.62, rShin * 0.62}, {1.0, rAnkle * 1.2}}, 0.92),
-                 {muscle(0.26, kBack - 0.75, 0.17, 0.48, 0.30 * tone + 0.08),   // calf, inner head
-                  muscle(0.30, kBack + 0.75, 0.15, 0.45, 0.24 * tone + 0.06),   // outer head
-                  groove(0.28, kBack, 0.18, 0.07, 0.05 * tone),                 // between them
-                  muscle(0.55, kBack, 0.20, 0.7, 0.10),                         // soleus
-                  muscle(0.35, kFront * 0.45, 0.28, 0.28, 0.08 * tone),         // tibialis
-                  groove(0.40, kFront * 0.95, 0.45, 0.10, 0.05)},               // the shin's edge
-                 2.1, 32, 48);
+                 pivot_prof(len, 1.02 * rKnee, {{0.10, 0.92 * rShin}, {0.26, 0.96 * rShin}, {0.62, 0.62 * rShin}, {0.92, 1.15 * rAnkle}},
+                            1.12 * rAnkle, 0.92),
+                 {muscle(0.27, kBack - 0.75, 0.17, 0.48, 0.28 * tone + 0.08),   // calf, inner head
+                  muscle(0.31, kBack + 0.75, 0.15, 0.45, 0.22 * tone + 0.06),   // outer head
+                  groove(0.29, kBack, 0.18, 0.07, 0.05 * tone),                 // between them
+                  muscle(0.56, kBack, 0.20, 0.7, 0.10),                         // soleus
+                  muscle(0.36, kFront * 0.45, 0.28, 0.28, 0.08 * tone),         // tibialis
+                  groove(0.42, kFront * 0.95, 0.45, 0.10, 0.05),                // the shin's edge
+                  muscle(0.97, -0.05, 0.05, 0.35, 0.18),                        // the ankle bones
+                  muscle(0.95, kPi + 0.05, 0.05, 0.35, 0.18)},
+                 2.1, 40, 48);
+            // The kneecap, on the shin's dome in front.
+            const double bK = rKnee;
+            B.ellipsoid(knee, kn + Vec3{0, 0.10 * bK, 0.82 * bK}, {0.62 * bK * side, 0, 0}, {0, 0.80 * bK, 0}, {0, 0, 0.36 * bK});
         }
-        const double bA = rAnkle * 0.95;
-        B.sphere(ankle, an, bA);
         {
             const double f = foot, a = an.y, ballZ = to.z;
             const Vec3 o{an.x, 0, 0};

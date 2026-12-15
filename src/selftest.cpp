@@ -956,7 +956,7 @@ static void check_anatomy() {
     // Hands: a palm, four fingers in two blocks each and a two-piece thumb, all on the wrist.
     int hand_parts = 0;
     for (const MeshPart& p : mm.parts) hand_parts += p.joint == J::WristL;
-    CHECK(hand_parts == 1 + 1 + 8 + 2, "action figure hand has finger blocks (%d parts on the wrist)", hand_parts);
+    CHECK(hand_parts == 1 + 8 + 2, "action figure hand has finger blocks (%d parts on the wrist)", hand_parts);
 
     // Every part's vertices ride one joint (rigid parts, cut at the joints).
     bool rigid = true;
