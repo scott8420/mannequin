@@ -43,6 +43,7 @@ const Vec3 kGround{lin(0.24), lin(0.24), lin(0.26)};
 const Vec3 kGridLine{lin(0.34), lin(0.34), lin(0.37)};
 const Vec3 kWood{lin(0.80), lin(0.64), lin(0.47)};
 const Vec3 kAccent{lin(0.98), lin(0.62), lin(0.30)};
+const Vec3 kFigureGrey{lin(0.62), lin(0.63), lin(0.65)};   // the action figure's moulded grey
 
 // Overlay colours (straight sRGB with alpha: overlays are drawn after the scene).
 struct Rgba { float r, g, b, a; };
@@ -198,11 +199,6 @@ bool hit_plane(const Ray& r, const Vec3& p, const Vec3& n, Vec3& out) {
     return true;
 }
 
-bool same_body(const BodyParams& a, const BodyParams& b) {
-    return a.stature_cm == b.stature_cm && a.heads == b.heads && a.age == b.age && a.build == b.build &&
-           a.mass == b.mass && a.legs == b.legs && a.arms == b.arms && a.neck == b.neck &&
-           a.shoulders == b.shoulders && a.hips == b.hips;
-}
 
 }  // namespace
 
@@ -239,7 +235,7 @@ Viewport::Viewport() {
 // ── Figure, selection ───────────────────────────────────────────────────────
 
 void Viewport::set_figure(const Figure& f) {
-    const bool body_changed = !same_body(f.body, m_figure.body);
+    const bool body_changed = f.body != m_figure.body;   // proportions or style
     m_figure = f;
     if (body_changed) rebuild_mesh();
     queue_render();
@@ -972,7 +968,7 @@ void Viewport::draw_scene(const Mat4& view_proj, const Vec3& eye) {
     glUniform1i(glGetUniformLocation(m_body_program, "u_style"), int(m_look.style));
     glUniform1i(glGetUniformLocation(m_body_program, "u_tones"), m_look.tones);
     uniform3(m_body_program, "u_paper", {lin(kPaper.x), lin(kPaper.y), lin(kPaper.z)});
-    uniform3(m_body_program, "u_base", kWood);
+    uniform3(m_body_program, "u_base", m_figure.body.style == BodyStyle::Anatomical ? kFigureGrey : kWood);
     uniform3(m_body_program, "u_accent", kAccent);
     uniform3(m_body_program, "u_blue", kNonPhotoBlue);
     glUniform1f(glGetUniformLocation(m_body_program, "u_selected"), m_offscreen ? -1.0f : float(m_selected));

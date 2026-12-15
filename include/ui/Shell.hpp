@@ -123,6 +123,7 @@ private:
 
     // Body page.
     Gtk::DropDown m_preset;
+    Gtk::DropDown m_body_style;   // wooden mannequin / action figure
     Gtk::Label m_facts;
     std::vector<Slider> m_sliders;
 

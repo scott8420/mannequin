@@ -5,6 +5,12 @@
 // from its pose (SPEC principle 3): any pose applies to any BodyParams.
 namespace mannequin {
 
+// How the body is modelled: the classic wooden artist's mannequin, or a
+// sculpted action figure (muscles, male or female forms by `build`, finger
+// blocks). Same skeleton and joints either way.
+enum class BodyStyle { Wooden, Anatomical };
+std::string_view body_style_name(BodyStyle s);   // "Wooden mannequin", "Action figure"
+
 struct BodyParams {
     double stature_cm = 176.0;  // floor to crown
     double heads      = 7.5;    // stature in head heights
@@ -16,6 +22,9 @@ struct BodyParams {
     double neck       = 1.0;    // neck length multiplier
     double shoulders  = 1.0;    // shoulder width multiplier (comic heroes: about 1.2)
     double hips       = 1.0;    // hip width multiplier
+    BodyStyle style   = BodyStyle::Wooden;
+
+    bool operator==(const BodyParams&) const = default;
 };
 
 // HeroMale / HeroFemale are the comic-book standard, not realism: 9 heads,

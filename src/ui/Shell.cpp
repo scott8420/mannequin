@@ -304,6 +304,18 @@ Gtk::Widget& Shell::build_body_page() {
     row->append(*reset);
     box->append(*row);
 
+    // The body's look: the wooden mannequin or the sculpted action figure.
+    m_body_style.set_model(Gtk::StringList::create({std::string(body_style_name(BodyStyle::Wooden)),
+                                                    std::string(body_style_name(BodyStyle::Anatomical))}));
+    m_body_style.set_tooltip_text("Wooden mannequin, or a sculpted action figure (Build sets male or female forms)");
+    m_body_style.property_selected().signal_changed().connect([this] {
+        if (m_updating) return;
+        Figure f = m_history.current();
+        f.body.style = m_body_style.get_selected() == 1 ? BodyStyle::Anatomical : BodyStyle::Wooden;
+        apply(f);
+    });
+    box->append(m_body_style);
+
     auto* grid = Gtk::make_managed<Gtk::Grid>();
     grid->set_row_spacing(2);
     int r = 0;
@@ -712,6 +724,7 @@ void Shell::sync_body_controls() {
     const BodyParams& b = m_viewport.figure().body;
     m_updating = true;
     for (Slider& s : m_sliders) s.adjustment->set_value(b.*(s.field));
+    m_body_style.set_selected(b.style == BodyStyle::Anatomical ? 1 : 0);
     m_updating = false;
 
     // Proportion readout, in the units an artist checks.
@@ -768,7 +781,9 @@ void Shell::on_body_preset_changed() {
     if (m_updating) return;
     const auto i = std::min<unsigned>(m_preset.get_selected(), std::size(kPresets) - 1);
     Figure f = m_history.current();
+    const BodyStyle style = f.body.style;   // a preset changes proportions, not the look
     f.body = preset(kPresets[i]);
+    f.body.style = style;
     apply(f);
     m_viewport.frame_figure();
 }

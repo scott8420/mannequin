@@ -102,7 +102,8 @@ progress bar.
   adult, 4 to 6 for children), with sliders for age, build, mass, and leg, arm
   and neck length. Presets for adult male, adult female, child, teen, comic hero
   (male and female) and elderly. The figure is a classic wooden artist's
-  mannequin.
+  mannequin, or (Body page) a sculpted grey action figure with muscles,
+  male or female forms set by Build, and finger-block hands.
 - **Posing** with anatomical joint limits, rotation rings, and drag-a-hand or
   drag-a-foot IK. Mirror, undo, and pose presets.
 - **Storyboard camera:** focal length from 18 to 200 mm, shot sizes (close-up

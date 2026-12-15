@@ -58,6 +58,10 @@ BodyParams preset(Preset p) {
     return b;
 }
 
+std::string_view body_style_name(BodyStyle s) {
+    return s == BodyStyle::Anatomical ? "Action figure" : "Wooden mannequin";
+}
+
 std::string_view preset_name(Preset p) {
     switch (p) {
     case Preset::AdultMale:   return "Adult male";

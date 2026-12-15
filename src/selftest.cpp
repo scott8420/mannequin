@@ -413,6 +413,7 @@ static void check_files() {
 }
 
 // ── M2: mesh and camera ─────────────────────────────────────────────────────
+static void check_anatomy();
 static void check_mesh(const BodyParams& b, const char* label) {
     const Skeleton s = build_rest_skeleton(b);
     const Mesh m = build_mannequin_mesh(s, b);
@@ -928,6 +929,46 @@ static void check_lighting() {
 }
 
 // ── M6: files ───────────────────────────────────────────────────────────────
+// ── The action figure ───────────────────────────────────────────────────────
+static void check_anatomy() {
+    // The switch changes the body, not the rig; female and male forms differ.
+    BodyParams male = preset(Preset::AdultMale), female = preset(Preset::AdultFemale);
+    male.style = female.style = BodyStyle::Anatomical;
+    const Skeleton sm = build_rest_skeleton(male), sf = build_rest_skeleton(female);
+    BodyParams wooden = male;
+    wooden.style = BodyStyle::Wooden;
+    const Skeleton sw = build_rest_skeleton(wooden);
+    bool same_rig = true;
+    for (int j = 0; j < kJointCount; ++j) same_rig = same_rig && near3(sm.rest_world(J(j)), sw.rest_world(J(j)), 0);
+    CHECK(same_rig, "body style leaves the skeleton alone");
+    const Mesh mm = build_mannequin_mesh(sm, male), mf = build_mannequin_mesh(sf, female), mw = build_mannequin_mesh(sw, wooden);
+    CHECK(mm.vertices.size() != mw.vertices.size(), "action figure is its own mesh");
+
+    // Breasts: the female chest reaches further forward, relative to its depth at the back.
+    auto chest_reach = [](const Mesh& m) {
+        double front = -1e9, back = 1e9;
+        for (const MeshVertex& v : m.vertices)
+            if (v.joint[0] == int(J::Chest)) front = std::max(front, v.position.z), back = std::min(back, v.position.z);
+        return front / -back;
+    };
+    CHECK(chest_reach(mf) > chest_reach(mm) * 1.05, "female chest forms (%.2f vs %.2f)", chest_reach(mf), chest_reach(mm));
+
+    // Hands: a palm, four fingers in two blocks each and a two-piece thumb, all on the wrist.
+    int hand_parts = 0;
+    for (const MeshPart& p : mm.parts) hand_parts += p.joint == J::WristL;
+    CHECK(hand_parts == 1 + 1 + 8 + 2, "action figure hand has finger blocks (%d parts on the wrist)", hand_parts);
+
+    // Every part's vertices ride one joint (rigid parts, cut at the joints).
+    bool rigid = true;
+    for (const MeshVertex& v : mm.vertices) rigid = rigid && v.weight[0] == 1 && v.joint[0] == v.joint[1];
+    CHECK(rigid, "action figure parts are rigid");
+
+    // Saved and read back.
+    const BodyParams g = figure_from_json(figure_to_json(female));
+    CHECK(g.style == BodyStyle::Anatomical && g.build == female.build, "body style round trip");
+    CHECK(figure_from_json(figure_to_json(BodyParams{})).style == BodyStyle::Wooden, "wooden is the default");
+}
+
 // ── Non-photo blue and print export ─────────────────────────────────────────
 static void check_print() {
     // Blue tones: white in full light, never darker than kNonPhotoBlue, and
@@ -1132,14 +1173,22 @@ int main() {
     check_files();
 
     // M2: mesh for every preset and at slider extremes; camera.
-    for (Preset pr : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale, Preset::HeroFemale,
-                      Preset::Elderly})
-        check_mesh(preset(pr), std::string(preset_name(pr)).c_str());
-    for (double mass : {0.0, 1.0})
-        for (double build : {0.0, 1.0}) {
-            BodyParams b; b.mass = mass; b.build = build; b.legs = 1.15; b.heads = 9.5; b.shoulders = 1.3; b.hips = 0.8;
-            check_mesh(b, "extreme sliders");
+    for (BodyStyle style : {BodyStyle::Wooden, BodyStyle::Anatomical}) {
+        const std::string sn(body_style_name(style));
+        for (Preset pr : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale,
+                          Preset::HeroFemale, Preset::Elderly}) {
+            BodyParams b = preset(pr);
+            b.style = style;
+            check_mesh(b, (sn + ", " + std::string(preset_name(pr))).c_str());
         }
+        for (double mass : {0.0, 1.0})
+            for (double build : {0.0, 1.0}) {
+                BodyParams b; b.mass = mass; b.build = build; b.legs = 1.15; b.heads = 9.5; b.shoulders = 1.3; b.hips = 0.8;
+                b.style = style;
+                check_mesh(b, (sn + ", extreme sliders").c_str());
+            }
+    }
+    check_anatomy();
     check_camera();
 
     // M3: picking, editing, undo, pose presets.

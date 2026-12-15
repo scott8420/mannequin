@@ -67,7 +67,8 @@ json header(const char* format) { return {{"format", format}, {"version", kFileV
 json body_json(const BodyParams& b) {
     return {{"stature_cm", b.stature_cm}, {"heads", b.heads}, {"age", b.age},     {"build", b.build},
             {"mass", b.mass},             {"legs", b.legs},   {"arms", b.arms},   {"neck", b.neck},
-            {"shoulders", b.shoulders},   {"hips", b.hips}};
+            {"shoulders", b.shoulders},   {"hips", b.hips},
+            {"style", b.style == BodyStyle::Anatomical ? "action-figure" : "wooden"}};
 }
 BodyParams body_from(const json& j) {
     BodyParams b;
@@ -76,6 +77,9 @@ BodyParams body_from(const json& j) {
     get(j, "build", b.build);           get(j, "mass", b.mass);   get(j, "legs", b.legs);
     get(j, "arms", b.arms);             get(j, "neck", b.neck);   get(j, "shoulders", b.shoulders);
     get(j, "hips", b.hips);
+    std::string style;
+    get(j, "style", style);
+    if (style == "action-figure") b.style = BodyStyle::Anatomical;
     return b;
 }
 
