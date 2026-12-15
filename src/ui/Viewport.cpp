@@ -1,4 +1,5 @@
 #include "ui/Viewport.hpp"
+#include "ui/Timing.hpp"
 
 #include <epoxy/gl.h>
 #include <gtk/gtk.h>
@@ -196,7 +197,9 @@ Viewport::Viewport() {
     set_has_depth_buffer(true);
     set_focusable(true);
 
+    startup_mark("viewport: GL area");
     const Scene defaults = default_scene();
+    startup_mark("viewport: default scene");
     m_lights = defaults.lights;
     m_ambient = defaults.ambient;
     m_look.style = defaults.style;
@@ -206,7 +209,9 @@ Viewport::Viewport() {
     m_camera.pitch_deg = 4;
     m_figure = defaults.figures.front();
     rebuild_mesh();
+    startup_mark("viewport: mesh built");
     frame_figure();
+    startup_mark("viewport: framed");
     setup_controllers();
 }
 
@@ -774,16 +779,20 @@ void Viewport::setup_controllers() {
 // ── GL ──────────────────────────────────────────────────────────────────────
 
 void Viewport::on_realize() {
+    startup_mark("viewport: realize");
     Gtk::GLArea::on_realize();
     make_current();
+    startup_mark("viewport: GL context");
     if (has_error()) return;
 
     m_body_program = link("body.vert", "body.frag", {"a_pos", "a_normal", "a_joints", "a_weights", "a_pick"});
     m_floor_program = link("floor.vert", "floor.frag", {"a_xz"});
     m_overlay_program = link("overlay.vert", "overlay.frag", {"a_ndc", "a_color"});
+    startup_mark("viewport: shaders (body, floor, overlay)");
     m_shadow_program = link("body.vert", "shadow.frag", {"a_pos", "a_normal", "a_joints", "a_weights", "a_pick"});
     m_ink_program = link("ink.vert", "ink.frag", {});
     glGenVertexArrays(1, &m_ink_vao);
+    startup_mark("viewport: shaders (shadow, ink)");
 
     // The key light's shadow map: a depth texture compared in the shader.
     glGenTextures(1, &m_shadow_tex);
@@ -807,6 +816,7 @@ void Viewport::on_realize() {
         m_shadow_fbo = 0;   // no shadows, everything else still draws
     }
     attach_buffers();
+    startup_mark("viewport: shadow map");
 
     glGenVertexArrays(1, &m_body_vao);
     glGenBuffers(1, &m_body_vbo);
@@ -1259,11 +1269,18 @@ bool Viewport::on_render(const Glib::RefPtr<Gdk::GLContext>&) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (!m_body_program || !m_floor_program || !m_overlay_program) return true;
     if (m_mesh_dirty) upload_mesh();
+    static bool first = true;
+    if (first) startup_mark("viewport: first frame start");
     const int w = std::max(1, get_width()) * get_scale_factor(), h = std::max(1, get_height()) * get_scale_factor();
     render_image(unsigned(target), w, h, m_camera.projection(aspect()) * m_camera.view(), m_camera.eye(), 0.05, 200.0,
                  m_camera.ortho());
     glBindFramebuffer(GL_FRAMEBUFFER, unsigned(target));
     glViewport(0, 0, w, h);
+    if (first) {
+        glFinish();
+        startup_mark("viewport: first frame drawn");
+        first = false;
+    }
 
     std::vector<float> v;
     build_overlays(v, forward_kinematics(m_skeleton, m_figure.pose));

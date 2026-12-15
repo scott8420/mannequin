@@ -83,11 +83,17 @@ void Camera::fit(const std::vector<Vec3>& pts, double aspect, double fill, doubl
     if (ortho()) distance = std::max(distance, size + 2.0);  // in front of everything
     // A few passes: fit, then centre what is seen (a box's middle isn't the middle of its image).
     for (int pass = 0; pass < 3; ++pass) {
+        // The view-projection is built once per call, not once per point:
+        // the figure has thousands of vertices and this runs ~180 times.
         auto extent = [&](double& x0, double& x1, double& y0, double& y1) {
             x0 = y0 = 1e9; x1 = y1 = -1e9;
+            const Mat4 vp = projection(aspect) * view();
+            const float* m = vp.m;
             for (const Vec3& p : pts) {
-                const Vec3 n = project(aspect, p);
-                x0 = std::min(x0, n.x); x1 = std::max(x1, n.x); y0 = std::min(y0, n.y); y1 = std::max(y1, n.y);
+                const double w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15];
+                const double nx = (m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12]) / w;
+                const double ny = (m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13]) / w;
+                x0 = std::min(x0, nx); x1 = std::max(x1, nx); y0 = std::min(y0, ny); y1 = std::max(y1, ny);
             }
         };
         double x0, x1, y0, y1;
@@ -101,7 +107,8 @@ void Camera::fit(const std::vector<Vec3>& pts, double aspect, double fill, doubl
             for (int i = 0; i < 60; ++i) {
                 distance = 0.5 * (a + b);
                 bool behind = false;
-                for (const Vec3& p : pts) behind = behind || dot(p - eye(), forward()) < 0.02;
+                const Vec3 e = eye(), f = forward();
+                for (const Vec3& p : pts) behind = behind || dot(p - e, f) < 0.02;
                 extent(x0, x1, y0, y1);
                 const double m = std::max(std::max(std::fabs(x0), std::fabs(x1)) / max_x,
                                           std::max(std::fabs(y0), std::fabs(y1)) / max_y);

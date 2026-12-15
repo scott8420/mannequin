@@ -1,5 +1,6 @@
 #include "ui/Shell.hpp"
 #include "core/Skeleton.hpp"
+#include "ui/Timing.hpp"
 
 #include <giomm/menu.h>
 #include <giomm/simpleaction.h>
@@ -127,10 +128,14 @@ Shell::Shell() {
     set_titlebar(m_header);
 
     // Sidebar: Body / Pose pages.
+    startup_mark("shell: start");
     m_stack.add(build_pose_page(), "pose", "Pose");
+    startup_mark("shell: pose page");
     m_stack.add(build_body_page(), "body", "Body");
     m_stack.add(build_camera_page(), "camera", "Camera");
+    startup_mark("shell: body + camera pages");
     m_stack.add(build_light_page(), "light", "Light");
+    startup_mark("shell: light page");
     // Light handles show in the view while the Light page is open.
     m_stack.property_visible_child_name().signal_changed().connect(
         [this] { m_viewport.set_show_lights(m_stack.get_visible_child_name() == "light"); });

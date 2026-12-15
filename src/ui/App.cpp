@@ -1,5 +1,6 @@
 #include "ui/App.hpp"
 #include "ui/Shell.hpp"
+#include "ui/Timing.hpp"
 
 #include <adwaita.h>
 
@@ -14,8 +15,11 @@ Glib::RefPtr<App> App::create() { return Glib::make_refptr_for_instance(new App(
 App::App() : Gtk::Application("io.github.scott8420.Mannequin") {}
 
 void App::on_startup() {
+    startup_mark("application registered");
     Gtk::Application::on_startup();
-    adw_init();   // stylesheet + light/dark from the desktop, before any window
+    startup_mark("GTK started");
+    adw_init();
+    startup_mark("libadwaita started");   // stylesheet + light/dark from the desktop, before any window
 
     add_action("about", sigc::mem_fun(*this, &App::show_about));
     add_action("quit", [this] { quit(); });
@@ -29,9 +33,11 @@ void App::on_activate() {
     if (!m_shell) {
         Gtk::Window::set_default_icon_name("io.github.scott8420.Mannequin");
         m_shell = new Shell();
+        startup_mark("window built");
         add_window(*m_shell);
     }
     m_shell->present();
+    startup_mark("window presented");
 }
 
 void App::show_about() {
