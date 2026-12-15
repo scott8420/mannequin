@@ -3,6 +3,7 @@
 #include <epoxy/gl.h>
 #include <gtk/gtk.h>
 #include <giomm/resource.h>
+#include <glibmm/main.h>
 #include <gtkmm/eventcontrollerkey.h>
 #include <gtkmm/eventcontrollermotion.h>
 #include <gtkmm/eventcontrollerscroll.h>
@@ -10,10 +11,13 @@
 #include <gtkmm/gesturedrag.h>
 #include <gtkmm/gesturezoom.h>
 
+#include <gdk/gdk.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <vector>
 
 namespace mannequin {
@@ -32,6 +36,56 @@ const Vec3 kGround{lin(0.24), lin(0.24), lin(0.26)};
 const Vec3 kGridLine{lin(0.34), lin(0.34), lin(0.37)};
 const Vec3 kWood{lin(0.80), lin(0.64), lin(0.47)};
 const Vec3 kAccent{lin(0.98), lin(0.62), lin(0.30)};
+
+// Overlay colours (straight sRGB with alpha: overlays are drawn after the scene).
+struct Rgba { float r, g, b, a; };
+constexpr Rgba kMask{0, 0, 0, 0.5f};
+constexpr Rgba kFrameLine{1, 1, 1, 0.75f};
+constexpr Rgba kGuideLine{1, 1, 1, 0.35f};
+constexpr Rgba kHorizon{0.45f, 0.85f, 1.0f, 0.9f};
+constexpr Rgba kVanish{1.0f, 0.85f, 0.3f, 0.95f};
+constexpr Rgba kRuler{0.95f, 0.95f, 0.95f, 0.9f};
+constexpr Rgba kLandmark{0.55f, 0.9f, 0.6f, 0.7f};
+constexpr Rgba kMeasure{1.0f, 0.45f, 0.75f, 1.0f};
+
+// Ribbons and quads in NDC for the overlay program: x, y, r, g, b, a per vertex.
+struct OverlayBuilder {
+    std::vector<float>& v;
+    double w, h;   // view size in pixels
+
+    void put(double x, double y, Rgba c) { v.insert(v.end(), {float(x), float(y), c.r, c.g, c.b, c.a}); }
+    void quad(double x0, double y0, double x1, double y1, Rgba c) {
+        put(x0, y0, c); put(x1, y0, c); put(x1, y1, c);
+        put(x0, y0, c); put(x1, y1, c); put(x0, y1, c);
+    }
+    // A line between two NDC points, half_px pixels each side.
+    void line(Vec3 a, Vec3 b, double half_px, Rgba c) {
+        const double sx = (b.x - a.x) * w, sy = (b.y - a.y) * h;
+        const double len = std::hypot(sx, sy);
+        if (len < 1e-9) return;
+        const double nx = -sy / len * half_px * 2 / w, ny = sx / len * half_px * 2 / h;
+        put(a.x - nx, a.y - ny, c); put(a.x + nx, a.y + ny, c); put(b.x + nx, b.y + ny, c);
+        put(a.x - nx, a.y - ny, c); put(b.x + nx, b.y + ny, c); put(b.x - nx, b.y - ny, c);
+    }
+    void rect_outline(const Rect& r, double half_px, Rgba c) {
+        line({r.x0, r.y0, 0}, {r.x1, r.y0, 0}, half_px, c);
+        line({r.x1, r.y0, 0}, {r.x1, r.y1, 0}, half_px, c);
+        line({r.x1, r.y1, 0}, {r.x0, r.y1, 0}, half_px, c);
+        line({r.x0, r.y1, 0}, {r.x0, r.y0, 0}, half_px, c);
+    }
+    // A square marker of `px` pixels around an NDC point.
+    void marker(Vec3 p, double px, Rgba c) {
+        const double dx = px * 2 / w, dy = px * 2 / h;
+        quad(p.x - dx, p.y - dy, p.x + dx, p.y + dy, c);
+    }
+};
+
+// Projected, and in front of the camera?
+bool visible(const Camera& cam, double aspect, const Vec3& world, Vec3& ndc) {
+    if (!cam.ortho() && dot(world - cam.eye(), cam.forward()) < 0.05) return false;
+    ndc = cam.project(aspect, world);
+    return true;
+}
 
 std::string resource_text(const std::string& name) {
     auto bytes = Gio::Resource::lookup_data_global(kShaderPath + name);
@@ -161,6 +215,7 @@ void Viewport::set_figure(const Figure& f) {
 void Viewport::rebuild_mesh() {
     m_skeleton = build_rest_skeleton(m_figure.body);
     m_mesh = build_mannequin_mesh(m_skeleton, m_figure.body);
+    m_box_mesh = build_box_mesh(m_mesh);
     m_mesh_dirty = true;
 }
 
@@ -179,18 +234,80 @@ void Viewport::select(int joint) {
 // ── Camera ──────────────────────────────────────────────────────────────────
 
 void Viewport::frame_figure() {
-    // Bounds of the posed, placed mesh.
-    const auto skin = skinning_matrices(m_skeleton, forward_kinematics(m_skeleton, m_figure.pose));
-    const Mat4 model = m_figure.placement.matrix();
-    Vec3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};
-    for (const MeshVertex& v : m_mesh.vertices) {
-        const Vec3 p = model.transform_point(skin[v.joint[0]].transform_point(v.position));
-        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
-        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    // Keep the direction; fit the whole posed figure inside the frame guide.
+    if (get_width() <= 1) {   // not shown yet: a front view sized for a typical window
+        Camera c = m_camera;
+        frame_all(c, m_skeleton, m_mesh, m_figure.pose, m_figure.placement, 1.4);
+        m_camera = c;
+    } else {
+        const Rect r = guide_rect();
+        frame_all(m_camera, m_skeleton, m_mesh, m_figure.pose, m_figure.placement, aspect(), &r);
     }
-    const int width = get_width() > 1 ? get_width() : 900, height = get_height() > 1 ? get_height() : 700;
-    m_camera.frame(lo, hi, double(width) / height);
     m_framed = true;
+    queue_render();
+}
+
+void Viewport::set_camera(const Camera& c) {
+    const double before = m_camera.focal_mm;
+    m_camera = c;
+    if (m_camera.focal_mm != before) m_focal_changed.emit(m_camera.focal_mm);
+    queue_render();
+}
+
+void Viewport::frame_shot(ShotSize size, ShotHeight height, ShotFacing facing, bool dutch) {
+    Camera c = m_camera.ortho() ? m_perspective : m_camera;
+    if (m_camera.ortho()) c.focal_mm = m_camera.focal_mm;
+    const Rect r = guide_rect();
+    mannequin::frame_shot(c, m_skeleton, m_mesh, m_figure.pose, m_figure.placement, size, height, facing, dutch, aspect(), &r);
+    set_camera(c);
+}
+
+void Viewport::view_ortho(OrthoView v) {
+    if (!m_camera.ortho()) m_perspective = m_camera;
+    Camera c = m_camera;
+    const Rect r = guide_rect();
+    frame_ortho(c, m_skeleton, m_mesh, m_figure.pose, m_figure.placement, v, aspect(), &r);
+    set_camera(c);
+}
+
+void Viewport::view_perspective() {
+    if (!m_camera.ortho()) return;
+    set_camera(m_perspective);
+}
+
+void Viewport::set_overlays(const Overlays& o) {
+    m_overlays = o;
+    queue_render();
+}
+
+Rect Viewport::guide_rect() const { return frame_rect(aspect(), m_overlays.frame_ratio); }
+
+void Viewport::set_measuring(bool on) {
+    if (on == m_measuring) return;
+    m_measuring = on;
+    m_measure_points.clear();
+    if (on) select(-1);
+    m_measuring_changed.emit(on);
+    m_measured.emit(on ? "Measure: click two points" : "");
+    queue_render();
+}
+
+void Viewport::measure_click(double x, double y) {
+    // On the body if the click hits it, otherwise on the floor.
+    const Ray r = ray_at(x, y);
+    const Hit hit = mannequin::pick(m_skeleton, m_mesh, m_figure.pose, m_figure.placement, r);
+    Vec3 p;
+    if (hit.joint >= 0) p = hit.point;
+    else if (!hit_plane(r, {0, 0, 0}, {0, 1, 0}, p)) return;
+    if (m_measure_points.size() >= 2) m_measure_points.clear();
+    m_measure_points.push_back(p);
+    if (m_measure_points.size() == 2) {
+        const double H = m_skeleton.landmarks.crown - m_skeleton.landmarks.chin;
+        const Measurement me = mannequin::measure(m_measure_points[0], m_measure_points[1], H);
+        m_measured.emit(std::format("{:.1f} cm, {:.2f} heads, {:.0f}° from level", me.metres * 100, me.heads, me.angle_deg));
+    } else {
+        m_measured.emit("Measure: click the second point");
+    }
     queue_render();
 }
 
@@ -217,14 +334,9 @@ Ray Viewport::ray_at(double x, double y) const {
     return m_camera.ray(aspect(), n.x, n.y);
 }
 
-double Viewport::metres_per_pixel() const {
-    return m_camera.distance * kSensorHeightMm / m_camera.focal_mm / std::max(1, get_height());
-}
+double Viewport::metres_per_pixel() const { return m_camera.metres_per_pixel(m_camera.target, get_height()); }
 
-double Viewport::metres_per_pixel_at(const Vec3& world) const {
-    const double depth = std::max(0.05, dot(world - m_camera.eye(), m_camera.forward()));
-    return depth * kSensorHeightMm / m_camera.focal_mm / std::max(1, get_height());
-}
+double Viewport::metres_per_pixel_at(const Vec3& world) const { return m_camera.metres_per_pixel(world, get_height()); }
 
 // ── Rings ───────────────────────────────────────────────────────────────────
 
@@ -424,6 +536,8 @@ void Viewport::setup_controllers() {
         if (button == GDK_BUTTON_MIDDLE || (button == GDK_BUTTON_PRIMARY && alt)) {
             m_camera_drag = shift ? CameraDrag::Pan : ctrl ? CameraDrag::Dolly : CameraDrag::Orbit;
             m_drag_camera = m_camera;
+        } else if (button == GDK_BUTTON_PRIMARY && m_measuring) {
+            measure_click(x, y);
         } else if (button == GDK_BUTTON_PRIMARY) {
             setup_pose_drag(*d, x, y);
         } else {
@@ -443,7 +557,7 @@ void Viewport::setup_controllers() {
         switch (m_camera_drag) {
         case CameraDrag::Orbit: m_camera.orbit(-dx * 0.4, dy * 0.4); break;
         case CameraDrag::Pan: {
-            const double k = m_drag_camera.distance * kSensorHeightMm / m_drag_camera.focal_mm / std::max(1, get_height());
+            const double k = m_drag_camera.metres_per_pixel(m_drag_camera.target, get_height());
             m_camera.pan(-dx * k, dy * k);
             break;
         }
@@ -510,7 +624,33 @@ void Viewport::setup_controllers() {
             const bool shift = has(mods, Gdk::ModifierType::SHIFT_MASK);
             const bool ctrl = has(mods, Gdk::ModifierType::CONTROL_MASK);
             const bool alt = has(mods, Gdk::ModifierType::ALT_MASK);
+            if (ctrl && !alt) {
+                switch (key) {   // orthographic views
+                case GDK_KEY_1: case GDK_KEY_KP_1: view_ortho(OrthoView::Front); return true;
+                case GDK_KEY_2: case GDK_KEY_KP_2: view_ortho(OrthoView::Side); return true;
+                case GDK_KEY_3: case GDK_KEY_KP_3: view_ortho(OrthoView::Back); return true;
+                case GDK_KEY_4: case GDK_KEY_KP_4: view_ortho(OrthoView::Top); return true;
+                case GDK_KEY_0: case GDK_KEY_KP_0: view_perspective(); return true;
+                default: return false;
+                }
+            }
             if (ctrl || alt) return false;   // leave shortcuts to the window
+            if (key >= GDK_KEY_F1 && key <= GDK_KEY_F7) {
+                m_shot_size.emit(int(key - GDK_KEY_F1));
+                return true;
+            }
+            if (key == GDK_KEY_s || key == GDK_KEY_S) {
+                m_snapshot.emit();
+                return true;
+            }
+            if (key == GDK_KEY_m || key == GDK_KEY_M) {
+                set_measuring(!m_measuring);
+                return true;
+            }
+            if (key == GDK_KEY_Escape && m_measuring) {
+                set_measuring(false);
+                return true;
+            }
             if (key >= GDK_KEY_1 && key <= GDK_KEY_9) {
                 m_preset.emit(int(key - GDK_KEY_1));
                 return true;
@@ -558,6 +698,9 @@ void Viewport::on_realize() {
     glGenVertexArrays(1, &m_body_vao);
     glGenBuffers(1, &m_body_vbo);
     glGenBuffers(1, &m_body_ibo);
+    glGenVertexArrays(1, &m_box_vao);
+    glGenBuffers(1, &m_box_vbo);
+    glGenBuffers(1, &m_box_ibo);
 
     // The floor: one big quad, the grid is drawn in its shader.
     const float quad[] = {-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1};
@@ -585,36 +728,36 @@ void Viewport::on_realize() {
 void Viewport::on_unrealize() {
     make_current();
     if (!has_error()) {
-        const unsigned buffers[] = {m_body_vbo, m_body_ibo, m_floor_vbo, m_overlay_vbo};
-        glDeleteBuffers(4, buffers);
-        const unsigned arrays[] = {m_body_vao, m_floor_vao, m_overlay_vao};
-        glDeleteVertexArrays(3, arrays);
+        const unsigned buffers[] = {m_body_vbo, m_body_ibo, m_box_vbo, m_box_ibo, m_floor_vbo, m_overlay_vbo};
+        glDeleteBuffers(6, buffers);
+        const unsigned arrays[] = {m_body_vao, m_box_vao, m_floor_vao, m_overlay_vao};
+        glDeleteVertexArrays(4, arrays);
         glDeleteProgram(m_body_program);
         glDeleteProgram(m_floor_program);
         glDeleteProgram(m_overlay_program);
     }
-    m_body_vbo = m_body_ibo = m_floor_vbo = m_overlay_vbo = 0;
-    m_body_vao = m_floor_vao = m_overlay_vao = 0;
+    m_body_vbo = m_body_ibo = m_box_vbo = m_box_ibo = m_floor_vbo = m_overlay_vbo = 0;
+    m_body_vao = m_box_vao = m_floor_vao = m_overlay_vao = 0;
     m_body_program = m_floor_program = m_overlay_program = 0;
     Gtk::GLArea::on_unrealize();
 }
 
-void Viewport::upload_mesh() {
+void Viewport::upload(unsigned vao, unsigned vbo, unsigned ibo, const Mesh& mesh) {
     // Interleaved: position 3, normal 3, joints 2, weights 2, pick 1.
     constexpr int kFloats = 11;
     std::vector<float> v;
-    v.reserve(m_mesh.vertices.size() * kFloats);
-    for (const MeshVertex& mv : m_mesh.vertices) {
+    v.reserve(mesh.vertices.size() * kFloats);
+    for (const MeshVertex& mv : mesh.vertices) {
         v.insert(v.end(), {float(mv.position.x), float(mv.position.y), float(mv.position.z),
                            float(mv.normal.x), float(mv.normal.y), float(mv.normal.z),
                            float(mv.joint[0]), float(mv.joint[1]), float(mv.weight[0]), float(mv.weight[1]),
                            float(mv.pick)});
     }
-    glBindVertexArray(m_body_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, m_body_vbo);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(float)), v.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_body_ibo);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(m_mesh.indices.size() * sizeof(std::uint32_t)), m_mesh.indices.data(),
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(mesh.indices.size() * sizeof(std::uint32_t)), mesh.indices.data(),
                  GL_STATIC_DRAW);
     const GLsizei stride = kFloats * sizeof(float);
     const int sizes[] = {3, 3, 2, 2, 1};
@@ -625,23 +768,22 @@ void Viewport::upload_mesh() {
         offset += sizes[a];
     }
     glBindVertexArray(0);
+}
+
+void Viewport::upload_mesh() {
+    upload(m_body_vao, m_body_vbo, m_body_ibo, m_mesh);
+    upload(m_box_vao, m_box_vbo, m_box_ibo, m_box_mesh);
     m_index_count = int(m_mesh.indices.size());
+    m_box_index_count = int(m_box_mesh.indices.size());
     m_mesh_dirty = false;
 }
 
-bool Viewport::on_render(const Glib::RefPtr<Gdk::GLContext>&) {
-    glClearColor(float(kBackground.x), float(kBackground.y), float(kBackground.z), 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (!m_body_program || !m_floor_program || !m_overlay_program) return true;
-    if (m_mesh_dirty) upload_mesh();
-
-    const Mat4 view_proj = m_camera.projection(aspect()) * m_camera.view();
-    const Vec3 eye = m_camera.eye();
+void Viewport::draw_scene(const Mat4& view_proj, const Vec3& eye) {
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
 
-    // Body.
+    // Body (or its boxes).
     const WorldPose wp = forward_kinematics(m_skeleton, m_figure.pose);
     const auto bones = skinning_matrices(m_skeleton, wp);
     const Mat4 model = m_figure.placement.matrix();
@@ -656,8 +798,13 @@ bool Viewport::on_render(const Glib::RefPtr<Gdk::GLContext>&) {
     uniform3(m_body_program, "u_base", kWood);
     uniform3(m_body_program, "u_accent", kAccent);
     glUniform1f(glGetUniformLocation(m_body_program, "u_selected"), float(m_selected));
-    glBindVertexArray(m_body_vao);
-    glDrawElements(GL_TRIANGLES, m_index_count, GL_UNSIGNED_INT, nullptr);
+    if (m_overlays.boxes) {
+        glBindVertexArray(m_box_vao);
+        glDrawElements(GL_TRIANGLES, m_box_index_count, GL_UNSIGNED_INT, nullptr);
+    } else {
+        glBindVertexArray(m_body_vao);
+        glDrawElements(GL_TRIANGLES, m_index_count, GL_UNSIGNED_INT, nullptr);
+    }
 
     // Floor (both sides visible: the camera may dip below it).
     glDisable(GL_CULL_FACE);
@@ -668,44 +815,136 @@ bool Viewport::on_render(const Glib::RefPtr<Gdk::GLContext>&) {
     glUniform1f(glGetUniformLocation(m_floor_program, "u_size"), 40.0f);
     uniform3(m_floor_program, "u_eye", eye);
     uniform3(m_floor_program, "u_ground", kGround);
-    uniform3(m_floor_program, "u_line", kGridLine);
+    uniform3(m_floor_program, "u_line", m_overlays.grid ? kGridLine : kGround);
     uniform3(m_floor_program, "u_background", {lin(kBackground.x), lin(kBackground.y), lin(kBackground.z)});
     glBindVertexArray(m_floor_vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glDisable(GL_POLYGON_OFFSET_FILL);
+    glBindVertexArray(0);
+    glUseProgram(0);
+}
 
-    // Rotation rings of the selected joint, on top of everything, as
-    // screen-space ribbons a few pixels wide.
+void Viewport::build_overlays(std::vector<float>& v, const WorldPose& wp) {
+    const double a = aspect();
+    OverlayBuilder ob{v, double(std::max(1, get_width())), double(std::max(1, get_height()))};
+    const Placement& place = m_figure.placement;
+    const Landmarks& L = m_skeleton.landmarks;
+    const double H = L.crown - L.chin;
+    auto line3 = [&](const Vec3& p, const Vec3& q, double half_px, Rgba c) {
+        Vec3 np, nq;
+        if (visible(m_camera, a, p, np) && visible(m_camera, a, q, nq)) ob.line(np, nq, half_px, c);
+    };
+
+    // Horizon: the vanishing line of the floor, at the camera's eye level.
+    if (!m_camera.ortho()) {
+        const Vec3 f = m_camera.forward();
+        Vec3 h{f.x, 0, f.z};
+        if (m_overlays.horizon && length(h) > 1e-3) {
+            h = normalize(h);
+            const Vec3 side = normalize(cross(h, {0, 1, 0}));
+            const Vec3 e = m_camera.eye();
+            const Vec3 p = m_camera.project(a, e + h * 1e5), q = m_camera.project(a, e + (h + side * 0.2) * 1e5);
+            const Vec3 d = q - p;
+            if (length(d) > 1e-9) {
+                const Vec3 u = normalize(d);
+                ob.line(p - u * 10, p + u * 10, 1.0, kHorizon);
+            }
+        }
+        // Vanishing points of the floor grid's two directions.
+        if (m_overlays.vanishing)
+            for (Vec3 d : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}})
+                if (dot(d, f) > 0.02) {
+                    const Vec3 n = m_camera.project(a, m_camera.eye() + d * 1e5);
+                    if (std::fabs(n.x) < 4 && std::fabs(n.y) < 4) {
+                        ob.marker(n, 5, kVanish);
+                        // A few floor lines running into it.
+                        for (int k = -3; k <= 3; ++k) {
+                            const Vec3 across = d.x != 0 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+                            const Vec3 start = place.position + across * (0.5 * k) - d * 3.0;
+                            Vec3 ns;
+                            if (visible(m_camera, a, start, ns)) ob.line(ns, n, 0.6, {kVanish.r, kVanish.g, kVanish.b, 0.35f});
+                        }
+                    }
+                }
+    }
+
+    // Head-unit ruler: beside the figure's right side, floor to crown, a tick per head.
+    if (m_overlays.ruler) {
+        const double x = -(0.5 * L.shoulder_width + 0.12 * L.crown);
+        line3(place.to_world({x, 0, 0}), place.to_world({x, L.crown, 0}), 1.0, kRuler);
+        for (int k = 0; k <= int(std::ceil(m_figure.body.heads)); ++k) {
+            const double y = std::max(0.0, L.crown - k * H);
+            line3(place.to_world({x - 0.04, y, 0}), place.to_world({x + 0.04, y, 0}), 1.0, kRuler);
+        }
+    }
+
+    // Landmark levels across the figure (standing heights).
+    if (m_overlays.landmarks) {
+        const double half = 0.5 * L.shoulder_width + 0.08 * L.crown;
+        for (const Level& lv : landmark_levels(m_skeleton))
+            line3(place.to_world({-half, lv.height, 0}), place.to_world({half, lv.height, 0}), 0.8, kLandmark);
+    }
+
+    // Measure.
+    for (const Vec3& p : m_measure_points) {
+        Vec3 n;
+        if (visible(m_camera, a, p, n)) ob.marker(n, 4, kMeasure);
+    }
+    if (m_measure_points.size() == 2) line3(m_measure_points[0], m_measure_points[1], 1.2, kMeasure);
+
+    // Rotation rings of the selected joint.
     if (m_selected >= 0) {
-        const Vec3 centre = m_figure.placement.to_world(wp.pos(static_cast<J>(m_selected)));
-        const double w = std::max(1, get_width()), h = std::max(1, get_height());
-        std::vector<float> v;
+        const Vec3 centre = place.to_world(wp.pos(static_cast<J>(m_selected)));
         const auto rs = rings();
         for (int i = 0; i < int(rs.size()); ++i) {
             const Ring& r = rs[i];
             const auto [u, b] = plane_basis(r.axis_world);
             const bool hot = i == m_hover_ring && m_pose_drag == PoseDrag::None;
-            const double half_px = hot ? 2.5 : 1.4;
-            const float alpha = hot ? 1.0f : 0.85f;
+            const Rgba c{r.color[0], r.color[1], r.color[2], hot ? 1.0f : 0.85f};
             constexpr int kSeg = 96;
-            std::vector<Vec3> pts;
-            for (int k = 0; k <= kSeg; ++k) {
+            Vec3 prev = m_camera.project(a, centre + u * r.radius);
+            for (int k = 1; k <= kSeg; ++k) {
                 const double th = 2 * kPi * k / kSeg;
-                pts.push_back(m_camera.project(aspect(), centre + (u * std::cos(th) + b * std::sin(th)) * r.radius));
-            }
-            for (int k = 0; k < kSeg; ++k) {
-                const Vec3 p0 = pts[k], p1 = pts[k + 1];
-                // Perpendicular in pixels, back to NDC.
-                const double sx = (p1.x - p0.x) * w, sy = (p1.y - p0.y) * h;
-                const double len = std::hypot(sx, sy);
-                if (len < 1e-9) continue;
-                const double nx = -sy / len * half_px * 2 / w, ny = sx / len * half_px * 2 / h;
-                const float c[4] = {r.color[0], r.color[1], r.color[2], alpha};
-                auto put = [&](double x, double y) { v.insert(v.end(), {float(x), float(y), c[0], c[1], c[2], c[3]}); };
-                put(p0.x - nx, p0.y - ny); put(p0.x + nx, p0.y + ny); put(p1.x + nx, p1.y + ny);
-                put(p0.x - nx, p0.y - ny); put(p1.x + nx, p1.y + ny); put(p1.x - nx, p1.y - ny);
+                const Vec3 cur = m_camera.project(a, centre + (u * std::cos(th) + b * std::sin(th)) * r.radius);
+                ob.line(prev, cur, hot ? 2.5 : 1.4, c);
+                prev = cur;
             }
         }
+    }
+
+    // Frame guide: darken outside the frame, then the frame, thirds and safe areas.
+    const Rect fr = guide_rect();
+    if (m_overlays.frame_ratio > 0) {
+        ob.quad(-1, -1, 1, fr.y0, kMask);
+        ob.quad(-1, fr.y1, 1, 1, kMask);
+        ob.quad(-1, fr.y0, fr.x0, fr.y1, kMask);
+        ob.quad(fr.x1, fr.y0, 1, fr.y1, kMask);
+        ob.rect_outline(fr, 0.8, kFrameLine);
+    }
+    if (m_overlays.thirds)
+        for (int k = 1; k <= 2; ++k) {
+            const double x = fr.x0 + (fr.x1 - fr.x0) * k / 3, y = fr.y0 + (fr.y1 - fr.y0) * k / 3;
+            ob.line({x, fr.y0, 0}, {x, fr.y1, 0}, 0.6, kGuideLine);
+            ob.line({fr.x0, y, 0}, {fr.x1, y, 0}, 0.6, kGuideLine);
+        }
+    auto inset = [&](double k) { return Rect{fr.x0 * k, fr.y0 * k, fr.x1 * k, fr.y1 * k}; };
+    if (m_overlays.action_safe) ob.rect_outline(inset(kActionSafe), 0.6, kGuideLine);
+    if (m_overlays.title_safe) ob.rect_outline(inset(kTitleSafe), 0.6, kGuideLine);
+}
+
+bool Viewport::on_render(const Glib::RefPtr<Gdk::GLContext>&) {
+    glClearColor(float(kBackground.x), float(kBackground.y), float(kBackground.z), 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (!m_body_program || !m_floor_program || !m_overlay_program) return true;
+    if (m_mesh_dirty) upload_mesh();
+    // Every frame: a thumbnail render leaves its own viewport behind.
+    glViewport(0, 0, std::max(1, get_width()) * get_scale_factor(), std::max(1, get_height()) * get_scale_factor());
+
+    draw_scene(m_camera.projection(aspect()) * m_camera.view(), m_camera.eye());
+
+    std::vector<float> v;
+    build_overlays(v, forward_kinematics(m_skeleton, m_figure.pose));
+    if (!v.empty()) {
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -715,11 +954,68 @@ bool Viewport::on_render(const Glib::RefPtr<Gdk::GLContext>&) {
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(float)), v.data(), GL_STREAM_DRAW);
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size() / 6));
         glDisable(GL_BLEND);
+        glBindVertexArray(0);
+        glUseProgram(0);
     }
 
-    glBindVertexArray(0);
-    glUseProgram(0);
+    // Camera readout, when it changes.
+    std::string info;
+    if (m_camera.ortho()) {
+        info = std::format("Orthographic, {:.2f} m tall", m_camera.ortho_height);
+    } else {
+        double tilt = std::round(-m_camera.pitch_deg);
+        if (tilt == 0) tilt = 0;  // no "-0"
+        info = std::format("{:.0f} mm, camera {:.2f} m high, tilt {:+.0f}°{}", m_camera.focal_mm, m_camera.eye().y, tilt, m_camera.roll_deg != 0 ? std::format(", Dutch {:.0f}°", m_camera.roll_deg) : "");
+    }
+    if (info != m_last_info) {
+        m_last_info = info;
+        Glib::signal_idle().connect_once([this, info] { m_camera_info.emit(info); });
+    }
     return true;
+}
+
+Glib::RefPtr<Gdk::Texture> Viewport::render_thumbnail(int width) {
+    if (!get_realized() || !m_body_program) return {};
+    make_current();
+    if (has_error()) return {};
+    if (m_mesh_dirty) upload_mesh();
+
+    const Rect fr = guide_rect();
+    const double frame_aspect = aspect() * (fr.x1 - fr.x0) / (fr.y1 - fr.y0);
+    const int w = std::max(16, width), h = std::max(16, int(std::lround(width / frame_aspect)));
+
+    unsigned fbo = 0, rbs[2] = {0, 0};
+    glGenFramebuffers(1, &fbo);
+    glGenRenderbuffers(2, rbs);
+    glBindRenderbuffer(GL_RENDERBUFFER, rbs[0]);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+    glBindRenderbuffer(GL_RENDERBUFFER, rbs[1]);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rbs[0]);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rbs[1]);
+
+    Glib::RefPtr<Gdk::Texture> tex;
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        glViewport(0, 0, w, h);
+        glClearColor(float(kBackground.x), float(kBackground.y), float(kBackground.z), 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        draw_scene(crop_matrix(fr) * m_camera.projection(aspect()) * m_camera.view(), m_camera.eye());
+        std::vector<unsigned char> px(std::size_t(w) * h * 4), flipped(px.size());
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        for (int row = 0; row < h; ++row)   // GL rows run bottom-up
+            std::memcpy(&flipped[std::size_t(row) * w * 4], &px[std::size_t(h - 1 - row) * w * 4], std::size_t(w) * 4);
+        GBytes* bytes = g_bytes_new(flipped.data(), flipped.size());
+        GdkTexture* t = gdk_memory_texture_new(w, h, GDK_MEMORY_R8G8B8A8, bytes, std::size_t(w) * 4);
+        g_bytes_unref(bytes);
+        tex = Glib::wrap(t);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteRenderbuffers(2, rbs);
+    attach_buffers();   // back to the GLArea's own framebuffer
+    queue_render();
+    return tex;
 }
 
 }  // namespace mannequin

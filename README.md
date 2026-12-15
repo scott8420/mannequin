@@ -9,8 +9,8 @@ real lens for foreshortening, and storyboard shot presets.
 
 **Status: early development.** Build a figure with the body sliders and
 presets, pose it by dragging hands and feet or turning joints with rotation
-rings, and frame it with an orbit camera and a real lens. Camera presets,
-saved shots, more lights, styles and export are on the way.
+rings, then frame it with storyboard shot presets, frame guides and saved
+shots. More lights, styles and export are on the way.
 
 ## Posing
 
@@ -38,6 +38,20 @@ Joint limits always apply: an elbow can't bend backwards.
 | Dolly | wheel, or Ctrl + middle drag | pinch, Ctrl + scroll, + / - |
 | Lens | Ctrl + wheel, or the lens menu | [ and ] (Shift: dolly zoom) |
 | Frame the figure | the frame button | Home or F |
+
+## Storyboard
+
+| Action | How |
+|---|---|
+| Shot size | the Camera page, or F1 to F7 (extreme close-up to long shot) |
+| Camera height, side, Dutch | the Camera page (eye level, low, high, worm's-eye, bird's-eye; front, 3/4, profile, back) |
+| Front, side, back, top views | Ctrl+1 to Ctrl+4 (orthographic); Ctrl+0 back to perspective |
+| Frame guide | the Camera page: 16:9, 2.39:1, 1.85:1, 4:3, 1:1 or custom, with thirds and safe areas |
+| Overlays | horizon, vanishing points, floor grid, head ruler, landmark levels, box mode |
+| Measure | M, then click two points; Esc stops |
+| Save a shot | S, or the camera button on the shot strip; click a thumbnail to go back to it |
+
+The readout at the bottom left shows the lens, camera height and tilt.
 
 ## Planned for 1.0
 
@@ -89,7 +103,7 @@ desktop driver provides.
 ## Layout
 
 ```
-include/core, src/core   proportions, skeleton, pose, IK, mesh, camera, editing, scene, files -- no GTK
+include/core, src/core   proportions, skeleton, pose, IK, mesh, camera, storyboard, editing, scene, files -- no GTK
 src/selftest.cpp         checks the core headless
 include/ui, src/ui       the GTK app: window, sidebar, GL viewport
 shaders/                 GLSL ES (skinned body, floor, overlays), compiled into the binary

@@ -111,12 +111,14 @@ Light light_from(const json& j) {
 }
 json shot_json(const Shot& s) {
     return {{"name", s.name},         {"eye", vec(s.eye)},         {"target", vec(s.target)},
-            {"focal_mm", s.focal_mm}, {"roll_deg", s.roll_deg},    {"aspect", s.aspect}};
+            {"focal_mm", s.focal_mm}, {"roll_deg", s.roll_deg},    {"ortho_height", s.ortho_height},
+            {"aspect", s.aspect}};
 }
 Shot shot_from(const json& j) {
     Shot s;
     get(j, "name", s.name); get(j, "eye", s.eye); get(j, "target", s.target);
     get(j, "focal_mm", s.focal_mm); get(j, "roll_deg", s.roll_deg); get(j, "aspect", s.aspect);
+    get(j, "ortho_height", s.ortho_height);
     return s;
 }
 

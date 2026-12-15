@@ -3,10 +3,13 @@
 
 #include <giomm/menu.h>
 #include <giomm/simpleaction.h>
+#include <glibmm/main.h>
 #include <gtkmm/grid.h>
 #include <gtkmm/scale.h>
 #include <gtkmm/separator.h>
 #include <gtkmm/stringlist.h>
+#include <gtkmm/picture.h>
+#include <gtkmm/frame.h>
 
 #include <cmath>
 #include <format>
@@ -120,6 +123,7 @@ Shell::Shell() {
     // Sidebar: Body / Pose pages.
     m_stack.add(build_pose_page(), "pose", "Pose");
     m_stack.add(build_body_page(), "body", "Body");
+    m_stack.add(build_camera_page(), "camera", "Camera");
     m_switcher.set_stack(m_stack);
     m_switcher.set_halign(Gtk::Align::CENTER);
     m_switcher.set_margin(8);
@@ -131,7 +135,26 @@ Shell::Shell() {
     m_viewport.set_hexpand(true);
     m_viewport.set_vexpand(true);
     m_paned.set_start_child(m_side);
-    m_paned.set_end_child(m_viewport);
+    // View column: the viewport with its readouts, the shot strip below.
+    m_view_overlay.set_child(m_viewport);
+    m_camera_info.add_css_class("osd");
+    m_camera_info.add_css_class("caption");
+    m_camera_info.set_halign(Gtk::Align::START);
+    m_camera_info.set_valign(Gtk::Align::END);
+    m_camera_info.set_margin(8);
+    m_camera_info.set_can_target(false);
+    m_view_overlay.add_overlay(m_camera_info);
+    m_measure_info.add_css_class("osd");
+    m_measure_info.set_halign(Gtk::Align::START);
+    m_measure_info.set_valign(Gtk::Align::START);
+    m_measure_info.set_margin(8);
+    m_measure_info.set_can_target(false);
+    m_measure_info.set_visible(false);
+    m_view_overlay.add_overlay(m_measure_info);
+    m_view_overlay.set_vexpand(true);
+    m_view_column.append(m_view_overlay);
+    m_view_column.append(build_shot_strip());
+    m_paned.set_end_child(m_view_column);
     m_paned.set_resize_start_child(false);
     m_paned.set_shrink_start_child(false);
     set_child(m_paned);
@@ -145,6 +168,19 @@ Shell::Shell() {
     });
     m_viewport.signal_selection_changed().connect(sigc::mem_fun(*this, &Shell::on_selection_changed));
     m_viewport.signal_preset().connect(sigc::mem_fun(*this, &Shell::apply_pose_preset));
+    m_viewport.signal_shot_size().connect([this](int i) {
+        m_shot_size.set_selected(i);   // fires apply_shot_preset if it changed
+        apply_shot_preset();
+    });
+    m_viewport.signal_snapshot().connect(sigc::mem_fun(*this, &Shell::snapshot));
+    m_viewport.signal_measuring().connect([this](bool on) {
+        if (m_measure.get_active() != on) m_measure.set_active(on);
+    });
+    m_viewport.signal_measured().connect([this](const std::string& text) {
+        m_measure_info.set_text(text);
+        m_measure_info.set_visible(!text.empty());
+    });
+    m_viewport.signal_camera_info().connect([this](const std::string& text) { m_camera_info.set_text(text); });
 
     // Open straight into a standing figure (SPEC principle 0).
     Figure f = m_viewport.figure();
@@ -339,6 +375,221 @@ Gtk::Widget& Shell::build_pose_page() {
     scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
     scroll->set_child(*box);
     return *scroll;
+}
+
+Gtk::Widget& Shell::build_camera_page() {
+    auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 12);
+    box->set_margin(12);
+
+    // Shot: size, height, facing, Dutch. Any change frames the figure.
+    box->append(heading("Shot"));
+    auto strings = [](const auto& list, auto name) {
+        std::vector<Glib::ustring> v;
+        for (auto x : list) v.emplace_back(std::string(name(x)));
+        return Gtk::StringList::create(v);
+    };
+    m_shot_size.set_model(strings(kShotSizes, shot_size_name));
+    m_shot_size.set_selected(5);   // full
+    m_shot_size.set_tooltip_text("Shot size (F1 to F7 in the view)");
+    m_shot_height.set_model(strings(kShotHeights, shot_height_name));
+    m_shot_height.set_tooltip_text("Camera height");
+    m_shot_facing.set_model(strings(kShotFacings, shot_facing_name));
+    m_shot_facing.set_tooltip_text("Which side of the figure");
+    m_dutch.set_label("Dutch tilt");
+    for (Gtk::DropDown* d : {&m_shot_size, &m_shot_height, &m_shot_facing})
+        d->property_selected().signal_changed().connect(sigc::mem_fun(*this, &Shell::apply_shot_preset));
+    m_dutch.signal_toggled().connect(sigc::mem_fun(*this, &Shell::apply_shot_preset));
+    auto* shot = Gtk::make_managed<Gtk::Grid>();
+    shot->set_row_spacing(4);
+    shot->set_column_spacing(8);
+    const char* labels[] = {"Size", "Height", "Side"};
+    Gtk::DropDown* drops[] = {&m_shot_size, &m_shot_height, &m_shot_facing};
+    for (int i = 0; i < 3; ++i) {
+        auto* l = Gtk::make_managed<Gtk::Label>(labels[i]);
+        l->set_halign(Gtk::Align::START);
+        l->add_css_class("caption");
+        drops[i]->set_hexpand(true);
+        shot->attach(*l, 0, i);
+        shot->attach(*drops[i], 1, i);
+    }
+    box->append(*shot);
+    auto* again = Gtk::make_managed<Gtk::Button>("Frame shot");
+    again->set_tooltip_text("Frame the figure again with these settings");
+    again->signal_clicked().connect(sigc::mem_fun(*this, &Shell::apply_shot_preset));
+    auto* shot_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    m_dutch.set_hexpand(true);
+    shot_row->append(m_dutch);
+    shot_row->append(*again);
+    box->append(*shot_row);
+
+    // Views: perspective and the orthographic drafting views.
+    box->append(heading("View"));
+    auto* views = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 0);
+    views->add_css_class("linked");
+    auto view_button = [&](const char* label, const char* tip, auto fn) {
+        auto* b = Gtk::make_managed<Gtk::Button>(label);
+        b->set_tooltip_text(tip);
+        b->set_hexpand(true);
+        b->signal_clicked().connect(fn);
+        views->append(*b);
+    };
+    view_button("Persp", "Perspective (Ctrl+0)", [this] { m_viewport.view_perspective(); });
+    view_button("Front", "Front, orthographic (Ctrl+1)", [this] { m_viewport.view_ortho(OrthoView::Front); });
+    view_button("Side", "Side, orthographic (Ctrl+2)", [this] { m_viewport.view_ortho(OrthoView::Side); });
+    view_button("Back", "Back, orthographic (Ctrl+3)", [this] { m_viewport.view_ortho(OrthoView::Back); });
+    view_button("Top", "Top, orthographic (Ctrl+4)", [this] { m_viewport.view_ortho(OrthoView::Top); });
+    box->append(*views);
+
+    // Frame guide.
+    box->append(heading("Frame"));
+    std::vector<Glib::ustring> aspects;
+    for (const FrameAspect& fa : kFrameAspects) aspects.emplace_back(std::string(fa.name));
+    aspects.emplace_back("Custom");
+    m_frame_aspect.set_model(Gtk::StringList::create(aspects));
+    m_frame_aspect.set_hexpand(true);
+    m_custom_ratio.set_adjustment(Gtk::Adjustment::create(2.0, 0.5, 4.0, 0.01, 0.1, 0));
+    m_custom_ratio.set_digits(2);
+    m_custom_ratio.set_tooltip_text("Custom width : height");
+    m_custom_ratio.set_sensitive(false);
+    m_frame_aspect.property_selected().signal_changed().connect(sigc::mem_fun(*this, &Shell::apply_overlays));
+    m_custom_ratio.signal_value_changed().connect(sigc::mem_fun(*this, &Shell::apply_overlays));
+    auto* frame_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    frame_row->append(m_frame_aspect);
+    frame_row->append(m_custom_ratio);
+    box->append(*frame_row);
+    auto check = [&](Gtk::CheckButton& c, const char* label, bool on) {
+        c.set_label(label);
+        c.set_active(on);
+        c.signal_toggled().connect(sigc::mem_fun(*this, &Shell::apply_overlays));
+        return &c;
+    };
+    auto* guides = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    guides->append(*check(m_thirds, "Thirds", false));
+    guides->append(*check(m_action_safe, "Action safe", false));
+    guides->append(*check(m_title_safe, "Title safe", false));
+    box->append(*guides);
+
+    // Drafting overlays and the measure tool.
+    box->append(heading("Overlays"));
+    auto* over = Gtk::make_managed<Gtk::Grid>();
+    over->set_column_spacing(8);
+    over->set_row_spacing(2);
+    over->attach(*check(m_horizon, "Horizon", false), 0, 0);
+    over->attach(*check(m_vanishing, "Vanishing points", false), 1, 0);
+    over->attach(*check(m_grid, "Floor grid", true), 0, 1);
+    over->attach(*check(m_ruler, "Head ruler", false), 1, 1);
+    over->attach(*check(m_landmarks, "Landmarks", false), 0, 2);
+    over->attach(*check(m_boxes, "Box mode", false), 1, 2);
+    box->append(*over);
+    m_measure.set_label("Measure (M)");
+    m_measure.set_tooltip_text("Click two points on the figure or the floor");
+    m_measure.signal_toggled().connect([this] { m_viewport.set_measuring(m_measure.get_active()); });
+    box->append(m_measure);
+
+    auto* scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
+    scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
+    scroll->set_child(*box);
+    return *scroll;
+}
+
+Gtk::Widget& Shell::build_shot_strip() {
+    m_strip.set_margin(6);
+    auto* scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
+    scroll->set_policy(Gtk::PolicyType::AUTOMATIC, Gtk::PolicyType::NEVER);
+    scroll->set_child(m_strip);
+    scroll->set_size_request(-1, 128);
+    scroll->add_css_class("view");
+    rebuild_strip();
+    return *scroll;
+}
+
+void Shell::rebuild_strip() {
+    while (auto* child = m_strip.get_first_child()) m_strip.remove(*child);
+
+    auto* snap = Gtk::make_managed<Gtk::Button>();
+    snap->set_icon_name("camera-photo-symbolic");
+    snap->set_tooltip_text("Snapshot: save this camera as a shot (S)");
+    snap->set_valign(Gtk::Align::CENTER);
+    snap->signal_clicked().connect(sigc::mem_fun(*this, &Shell::snapshot));
+    m_strip.append(*snap);
+
+    if (m_shots.empty()) {
+        auto* hint = Gtk::make_managed<Gtk::Label>("Saved shots appear here. Press S in the view to snapshot the camera.");
+        hint->add_css_class("dim-label");
+        m_strip.append(*hint);
+        return;
+    }
+    for (int i = 0; i < int(m_shots.size()); ++i) {
+        auto* card = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);
+        auto* recall = Gtk::make_managed<Gtk::Button>();
+        recall->add_css_class("flat");
+        recall->set_tooltip_text(std::format("Go to shot {}", m_shots[i].name));
+        auto* pic = Gtk::make_managed<Gtk::Picture>();
+        if (m_thumbs[i]) pic->set_paintable(m_thumbs[i]);
+        pic->set_size_request(150, 84);
+        pic->set_content_fit(Gtk::ContentFit::CONTAIN);
+        recall->set_child(*pic);
+        recall->signal_clicked().connect([this, i] {
+            const Shot& sh = m_shots[i];
+            for (int k = 0; k < int(std::size(kFrameAspects)); ++k)
+                if (kFrameAspects[k].name == sh.aspect) m_frame_aspect.set_selected(k);
+            m_viewport.set_camera(camera_from_shot(sh));
+        });
+        auto* row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 2);
+        auto* name = Gtk::make_managed<Gtk::Label>(m_shots[i].name);
+        name->set_size_request(110, -1);
+        name->set_xalign(0);
+        name->set_margin_start(6);
+        name->add_css_class("caption-heading");
+        auto* del = Gtk::make_managed<Gtk::Button>();
+        del->set_icon_name("window-close-symbolic");
+        del->add_css_class("flat");
+        del->set_tooltip_text("Delete this shot");
+        del->signal_clicked().connect([this, i] {
+            m_shots.erase(m_shots.begin() + i);
+            m_thumbs.erase(m_thumbs.begin() + i);
+            Glib::signal_idle().connect_once([this] { rebuild_strip(); });
+        });
+        row->append(*name);
+        row->append(*del);
+        card->append(*recall);
+        card->append(*row);
+        m_strip.append(*card);
+    }
+}
+
+void Shell::snapshot() {
+    const unsigned i = m_frame_aspect.get_selected();
+    const std::string aspect = i < std::size(kFrameAspects) ? std::string(kFrameAspects[i].name) : "Custom";
+    m_shots.push_back(shot_from_camera(m_viewport.camera(), shot_name(m_next_shot++), aspect));
+    m_thumbs.push_back(m_viewport.render_thumbnail(300));
+    rebuild_strip();
+}
+
+void Shell::apply_shot_preset() {
+    if (m_updating) return;
+    m_viewport.frame_shot(kShotSizes[std::min<unsigned>(m_shot_size.get_selected(), std::size(kShotSizes) - 1)],
+                          kShotHeights[std::min<unsigned>(m_shot_height.get_selected(), std::size(kShotHeights) - 1)],
+                          kShotFacings[std::min<unsigned>(m_shot_facing.get_selected(), std::size(kShotFacings) - 1)],
+                          m_dutch.get_active());
+}
+
+void Shell::apply_overlays() {
+    Overlays o;
+    const unsigned i = m_frame_aspect.get_selected();
+    const bool custom = i >= std::size(kFrameAspects);
+    m_custom_ratio.set_sensitive(custom);
+    o.frame_ratio = custom ? m_custom_ratio.get_value() : kFrameAspects[i].ratio;
+    o.thirds = m_thirds.get_active();
+    o.action_safe = m_action_safe.get_active();
+    o.title_safe = m_title_safe.get_active();
+    o.horizon = m_horizon.get_active();
+    o.vanishing = m_vanishing.get_active();
+    o.grid = m_grid.get_active();
+    o.ruler = m_ruler.get_active();
+    o.landmarks = m_landmarks.get_active();
+    o.boxes = m_boxes.get_active();
+    m_viewport.set_overlays(o);
 }
 
 // ── State ───────────────────────────────────────────────────────────────────

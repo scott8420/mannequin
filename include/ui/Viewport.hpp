@@ -7,9 +7,11 @@
 #include "core/Pose.hpp"
 #include "core/Scene.hpp"
 #include "core/Skeleton.hpp"
+#include "core/Storyboard.hpp"
 
 #include <gtkmm/glarea.h>
 #include <gtkmm/gesturedrag.h>
+#include <gdkmm/texture.h>
 #include <sigc++/signal.h>
 
 #include <array>
@@ -38,7 +40,25 @@
 //   + / -  (or Page Up / Page Down)     dolly
 //   [ / ]                               lens down / up   Shift: dolly zoom
 //   Home or F                           frame the figure
+//   F1 .. F7                            shot sizes (signal_shot_size)
+//   Ctrl+1 .. 4 / Ctrl+0                front, side, back, top views / back to perspective
+//   S                                   snapshot (signal_snapshot)
+//   M                                   measure: click two points
 namespace mannequin {
+
+// What the view draws on top of the figure. Overlays never go into thumbnails.
+struct Overlays {
+    double frame_ratio = 0;     // frame guide width / height, 0 = off
+    bool thirds = false;
+    bool action_safe = false;
+    bool title_safe = false;
+    bool horizon = false;       // eye-level line (perspective only)
+    bool vanishing = false;     // vanishing points of the floor grid
+    bool grid = true;           // the floor grid
+    bool ruler = false;         // head-unit ruler beside the figure
+    bool landmarks = false;     // landmark levels across the figure
+    bool boxes = false;         // the figure as boxes, for construction drawing
+};
 
 class Viewport : public Gtk::GLArea {
 public:
@@ -57,12 +77,36 @@ public:
     double focal_mm() const { return m_camera.focal_mm; }
     void set_focal(double mm, bool keep_subject_size = false);
 
+    // Storyboard camera.
+    const Camera& camera() const { return m_camera; }
+    void set_camera(const Camera& c);
+    void frame_shot(ShotSize size, ShotHeight height, ShotFacing facing, bool dutch);
+    void view_ortho(OrthoView v);
+    void view_perspective();          // back to the camera before the last orthographic view
+    const Overlays& overlays() const { return m_overlays; }
+    void set_overlays(const Overlays& o);
+    Rect guide_rect() const;          // the frame guide (or the whole view), NDC
+
+    // Measuring: while on, clicks set the two ends; signal_measured reports.
+    void set_measuring(bool on);
+    bool measuring() const { return m_measuring; }
+
+    // The current shot rendered off screen, `width` pixels wide, cropped to
+    // the frame guide, without overlays. Null if GL isn't ready.
+    Glib::RefPtr<Gdk::Texture> render_thumbnail(int width);
+
     sigc::signal<void(double)>& signal_focal_changed() { return m_focal_changed; }
     // The user changed the figure in the view. `done` is true when a drag ends
     // (one undo step); false while it is still moving.
     sigc::signal<void(bool)>& signal_edited() { return m_edited; }
     sigc::signal<void(int)>& signal_selection_changed() { return m_selection_changed; }
     sigc::signal<void(int)>& signal_preset() { return m_preset; }  // 0-based, keys 1 .. 9
+    sigc::signal<void(int)>& signal_shot_size() { return m_shot_size; }  // 0-based, F1 .. F7
+    sigc::signal<void()>& signal_snapshot() { return m_snapshot; }
+    sigc::signal<void(bool)>& signal_measuring() { return m_measuring_changed; }
+    sigc::signal<void(const std::string&)>& signal_measured() { return m_measured; }
+    // A one-line camera readout ("50 mm, camera 1.62 m, tilt -4 deg") when it changes.
+    sigc::signal<void(const std::string&)>& signal_camera_info() { return m_camera_info; }
 
 protected:
     void on_realize() override;
@@ -81,8 +125,12 @@ private:
     };
 
     void rebuild_mesh();
+    void draw_scene(const Mat4& view_proj, const Vec3& eye);
+    void build_overlays(std::vector<float>& v, const WorldPose& wp);
+    void measure_click(double x, double y);
     void select(int joint);         // from a click: emits signal_selection_changed
     void upload_mesh();
+    void upload(unsigned vao, unsigned vbo, unsigned ibo, const Mesh& mesh);
     void setup_controllers();
     void setup_pose_drag(Gtk::GestureDrag& drag, double x, double y);
     void pose_drag_update(double dx, double dy);
@@ -105,6 +153,12 @@ private:
     Light m_light;
     double m_ambient = 0.25;
     bool m_framed = false;
+    Overlays m_overlays;
+    Mesh m_box_mesh;
+    Camera m_perspective;            // restored by view_perspective()
+    bool m_measuring = false;
+    std::vector<Vec3> m_measure_points;   // world, 0 .. 2
+    std::string m_last_info;
     int m_selected = -1;
     int m_hover_ring = -1;
 
@@ -129,6 +183,8 @@ private:
 
     unsigned m_body_program = 0, m_floor_program = 0, m_overlay_program = 0;
     unsigned m_body_vao = 0, m_body_vbo = 0, m_body_ibo = 0;
+    unsigned m_box_vao = 0, m_box_vbo = 0, m_box_ibo = 0;
+    int m_box_index_count = 0;
     unsigned m_floor_vao = 0, m_floor_vbo = 0;
     unsigned m_overlay_vao = 0, m_overlay_vbo = 0;
     int m_index_count = 0;
@@ -138,6 +194,11 @@ private:
     sigc::signal<void(bool)> m_edited;
     sigc::signal<void(int)> m_selection_changed;
     sigc::signal<void(int)> m_preset;
+    sigc::signal<void(int)> m_shot_size;
+    sigc::signal<void()> m_snapshot;
+    sigc::signal<void(bool)> m_measuring_changed;
+    sigc::signal<void(const std::string&)> m_measured;
+    sigc::signal<void(const std::string&)> m_camera_info;
 };
 
 }  // namespace mannequin

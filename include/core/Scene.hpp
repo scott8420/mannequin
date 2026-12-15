@@ -44,6 +44,7 @@ struct Shot {
     Vec3 target{0, 1.0, 0};
     double focal_mm = 50;   // 35 mm equivalent
     double roll_deg = 0;    // Dutch tilt
+    double ortho_height = 0; // > 0: an orthographic view this many metres tall
     std::string aspect = "16:9";
 };
 

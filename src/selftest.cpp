@@ -9,6 +9,7 @@
 #include "core/Pose.hpp"
 #include "core/Scene.hpp"
 #include "core/Skeleton.hpp"
+#include "core/Storyboard.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -369,7 +370,7 @@ static void check_files() {
     sc.figures.push_back(f2);
     Light fill; fill.position = {-2, 1.5, 1}; fill.intensity = 0.4; fill.color = {0.8, 0.85, 1};
     sc.lights.push_back(fill);
-    sc.shots.push_back({"1A", {0.5, 0.4, 3}, {0, 1.2, 0}, 24, 12, "2.39:1"});
+    sc.shots.push_back({"1A", {0.5, 0.4, 3}, {0, 1.2, 0}, 24, 12, 0, "2.39:1"});
     sc.style = Style::Cel;
     sc.ambient = 0.15;
     const Scene sc2 = scene_from_json(scene_to_json(sc));
@@ -677,6 +678,148 @@ static void check_pose_presets() {
     }
 }
 
+// ── M4: storyboard camera ───────────────────────────────────────────────────
+static void check_storyboard() {
+    const BodyParams b = preset(Preset::AdultMale);
+    const Skeleton s = build_rest_skeleton(b);
+    const Mesh m = build_mannequin_mesh(s, b);
+    const Pose p = pose_preset(s, m, PosePreset::Standing);
+    const double aspect = 16.0 / 9;
+    const double H = s.landmarks.crown - s.landmarks.chin;
+
+    // Orthographic camera: rays are parallel, the frame is ortho_height tall.
+    {
+        Camera c; c.target = {0, 1, 0}; c.distance = 10; c.ortho_height = 2; c.yaw_deg = 30;
+        CHECK(near(c.project(aspect, c.target + c.up() * 1.0).y, 1, 1e-5), "ortho frame height");
+        CHECK(near(length(c.ray(aspect, 0.7, -0.4).dir - c.forward()), 0, 1e-12), "ortho rays not parallel");
+        const Vec3 pt{0.3, 1.2, 0.1};
+        const Vec3 n = c.project(aspect, pt);
+        const Ray r = c.ray(aspect, n.x, n.y);
+        CHECK(length(cross(r.dir, pt - r.origin)) < 1e-5, "ortho ray misses its point");
+        CHECK(near(c.metres_per_pixel(pt, 500), 2.0 / 500, 1e-12), "ortho metres per pixel");
+        c.dolly(0.5);
+        CHECK(near(c.ortho_height, 1, 1e-12), "ortho dolly scales the view");
+    }
+
+    // Every size, height and facing keeps its points in frame; closer sizes show a bigger head.
+    for (ShotFacing f : kShotFacings)
+        for (ShotHeight h : kShotHeights) {
+            double last_head = 0;
+            for (int i = int(std::size(kShotSizes)) - 1; i >= 0; --i) {
+                const ShotSize size = kShotSizes[i];
+                Camera c;
+                frame_shot(c, s, m, p, Placement{}, size, h, f, false, aspect);
+                bool inside = true;
+                for (const Vec3& q : shot_points(s, m, p, Placement{}, size)) {
+                    const Vec3 n = c.project(aspect, q);
+                    inside = inside && std::fabs(n.x) <= 1.0001 && std::fabs(n.y) <= 1.0001 && n.z > -1 && n.z < 1;
+                }
+                CHECK(inside, "%s %s %s: figure out of frame", std::string(shot_size_name(size)).c_str(),
+                      std::string(shot_height_name(h)).c_str(), std::string(shot_facing_name(f)).c_str());
+                const WorldPose w = forward_kinematics(s, p);
+                const double head = length(c.project(aspect, {0, s.landmarks.crown, 0}) - c.project(aspect, {0, s.landmarks.chin, 0}));
+                // (From straight above or below the head foreshortens away, so only for the usual heights.)
+                if (h == ShotHeight::EyeLevel || h == ShotHeight::Low || h == ShotHeight::High)
+                    CHECK(head > last_head * 0.999, "%s %s %s: head not bigger than the wider size", std::string(shot_size_name(size)).c_str(),
+                          std::string(shot_height_name(h)).c_str(), std::string(shot_facing_name(f)).c_str());
+                last_head = head;
+                (void)w;
+            }
+        }
+    {
+        Camera c;
+        frame_shot(c, s, m, p, Placement{}, ShotSize::Medium, ShotHeight::Low, ShotFacing::Back, true, aspect);
+        CHECK(c.eye().z < c.target.z && c.eye().y < c.target.y && c.roll_deg == kDutchDeg, "low back dutch shot");
+        frame_shot(c, s, m, p, Placement{{2, 0, 1}, 90}, ShotSize::Full, ShotHeight::BirdsEye, ShotFacing::Front, false, aspect);
+        // Facing a figure turned 90 degrees (looking down +x): the camera is on its +x side, above.
+        CHECK(c.eye().x > c.target.x + 0.1 && std::fabs(c.eye().z - c.target.z) < 1e-9 && c.eye().y > c.target.y + 1, "front shot of a turned figure");
+        frame_shot(c, s, m, p, Placement{}, ShotSize::Full, ShotHeight::EyeLevel, ShotFacing::Profile, false, aspect);
+        CHECK(std::fabs(c.forward().z) < 1e-9 && c.eye().x > 0, "profile looks across the figure, from its left");
+        // Fitting inside a 2.39:1 guide.
+        const Rect r = frame_rect(aspect, 2.39);
+        frame_shot(c, s, m, p, Placement{}, ShotSize::Full, ShotHeight::EyeLevel, ShotFacing::Front, false, aspect);
+        Camera g = c;
+        g.fit(shot_points(s, m, p, Placement{}, ShotSize::Full), aspect, 0.86, r.x1, r.y1);
+        bool inside = true;
+        for (const Vec3& q : shot_points(s, m, p, Placement{}, ShotSize::Full)) {
+            const Vec3 n = g.project(aspect, q);
+            inside = inside && std::fabs(n.y) <= r.y1 + 1e-4 && std::fabs(n.x) <= r.x1 + 1e-4;
+        }
+        CHECK(inside, "fit inside a 2.39:1 guide");
+    }
+
+    // Orthographic views square to the figure.
+    for (OrthoView v : {OrthoView::Front, OrthoView::Side, OrthoView::Back, OrthoView::Top}) {
+        Camera c;
+        frame_ortho(c, s, m, p, Placement{{0.5, 0, 0}, 30}, v, aspect);
+        CHECK(c.ortho(), "%s view not orthographic", std::string(ortho_view_name(v)).c_str());
+        const Vec3 crown = Placement{{0.5, 0, 0}, 30}.to_world({0, s.landmarks.crown, 0});
+        const Vec3 n = c.project(aspect, crown);
+        CHECK(std::fabs(n.x) <= 1 && std::fabs(n.y) <= 1, "%s view: crown out of frame", std::string(ortho_view_name(v)).c_str());
+    }
+    {
+        Camera c;
+        frame_ortho(c, s, m, p, Placement{}, OrthoView::Front, aspect);
+        CHECK(near(c.forward().z, -1, 1e-9), "front view looks straight at the front");
+        CHECK(near(c.ortho_height, s.landmarks.crown / 0.9, 0.02), "front view height %.3f", c.ortho_height);
+    }
+
+    // Frame guides.
+    {
+        const Rect lb = frame_rect(aspect, 2.39);
+        CHECK(near(lb.x1, 1, 1e-12) && near(lb.y1, aspect / 2.39, 1e-12), "letterbox");
+        const Rect pb = frame_rect(aspect, 1.0, kTitleSafe);
+        CHECK(near(pb.y1, kTitleSafe, 1e-12) && near(pb.x1, kTitleSafe / aspect, 1e-12), "pillarbox, title safe");
+        const Rect off = frame_rect(aspect, 0);
+        CHECK(off.x0 == -1 && off.y1 == 1, "no guide is the whole view");
+        const Mat4 cm = crop_matrix(lb);
+        CHECK(near3(cm.transform_point({lb.x1, lb.y1, 0}), {1, 1, 0}, 1e-6) && near3(cm.transform_point({lb.x0, lb.y0, 0}), {-1, -1, 0}, 1e-6),
+              "crop matrix maps the frame to the view");
+    }
+
+    // Shots.
+    CHECK(shot_name(0) == "1A" && shot_name(25) == "1Z" && shot_name(26) == "2A", "shot names");
+    {
+        Camera c; c.target = {0.2, 1.1, -0.3}; c.distance = 3.2; c.yaw_deg = -35; c.pitch_deg = 12; c.roll_deg = 15; c.focal_mm = 35;
+        const Camera back = camera_from_shot(shot_from_camera(c, "1A", "16:9"));
+        CHECK(near3(back.eye(), c.eye(), 1e-9) && near3(back.target, c.target, 1e-12) && back.focal_mm == 35 && back.roll_deg == 15,
+              "shot round trip");
+    }
+
+    // Measuring.
+    {
+        const Measurement me = measure({0, 0, 0}, {0, 2 * H, 0}, H);
+        CHECK(near(me.heads, 2, 1e-12) && near(me.angle_deg, 90, 1e-12), "measure vertical");
+        const Measurement mh = measure({0, 1, 0}, {0.3, 1, 0.4}, H);
+        CHECK(near(mh.metres, 0.5, 1e-12) && near(mh.angle_deg, 0, 1e-12), "measure horizontal");
+    }
+
+    // Landmark levels, top to bottom, in the order an artist expects.
+    {
+        const auto lv = landmark_levels(s);
+        auto at = [&](std::string_view n) { for (const Level& l : lv) if (l.name == n) return l.height; return -1.0; };
+        CHECK(lv.front().name == "crown" && at("chin") > at("nipples") && at("nipples") > at("navel") && at("navel") > at("crotch") &&
+              at("crotch") > at("fingertips") && at("fingertips") > at("knee") && at("knee") > at("ankle"), "landmark order");
+        CHECK(near(at("chin") - at("nipples"), H, 1e-12), "nipples a head below the chin");
+        CHECK(near(at("crotch") / s.landmarks.crown, 0.47, 0.04), "crotch at about half the height (%.3f)", at("crotch") / s.landmarks.crown);
+    }
+
+    // Box mode: one box per part, each enclosing its part, outward.
+    {
+        const Mesh bx = build_box_mesh(m);
+        CHECK(bx.parts.size() == m.parts.size() && bx.vertices.size() == 24 * m.parts.size(), "box mesh size");
+        bool ok = true;
+        for (std::size_t k = 0; k < bx.parts.size(); ++k) {
+            const MeshPart& bp = bx.parts[k];
+            double vol = 0;
+            for (std::uint32_t i = bp.first_index; i < bp.first_index + bp.index_count; i += 3)
+                vol += dot(bx.vertices[bx.indices[i]].position, cross(bx.vertices[bx.indices[i + 1]].position, bx.vertices[bx.indices[i + 2]].position)) / 6;
+            ok = ok && vol > 0 && bp.pick == m.parts[k].pick && bx.vertices[bp.first_vertex].joint[0] == int(m.parts[k].joint);
+        }
+        CHECK(ok, "box mesh parts");
+    }
+}
+
 int main() {
     // Every preset: structure, symmetry, order, stature and head height exact.
     for (Preset p : {Preset::AdultMale, Preset::AdultFemale, Preset::Child6, Preset::Teen14, Preset::HeroMale, Preset::HeroFemale,
@@ -794,6 +937,9 @@ int main() {
     check_editing();
     check_history();
     check_pose_presets();
+
+    // M4: storyboard camera.
+    check_storyboard();
 
     std::printf("selftest: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

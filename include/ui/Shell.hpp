@@ -18,6 +18,9 @@
 #include <gtkmm/spinbutton.h>
 #include <gtkmm/stack.h>
 #include <gtkmm/stackswitcher.h>
+#include <gtkmm/checkbutton.h>
+#include <gtkmm/overlay.h>
+#include <gtkmm/togglebutton.h>
 
 #include <array>
 #include <string>
@@ -41,6 +44,12 @@ private:
 
     Gtk::Widget& build_body_page();
     Gtk::Widget& build_pose_page();
+    Gtk::Widget& build_camera_page();
+    Gtk::Widget& build_shot_strip();
+    void apply_shot_preset();
+    void apply_overlays();
+    void snapshot();
+    void rebuild_strip();
     void setup_actions();
 
     // Every change to the figure goes through here: shown, then one undo step
@@ -82,6 +91,22 @@ private:
     std::array<Gtk::Label, 3> m_angle_label;
     Gtk::ListBox m_joint_list;
     std::vector<Gtk::Label*> m_joint_rows;
+
+    // Camera page.
+    Gtk::DropDown m_shot_size, m_shot_height, m_shot_facing, m_frame_aspect;
+    Gtk::CheckButton m_dutch;
+    Gtk::SpinButton m_custom_ratio;
+    Gtk::CheckButton m_thirds, m_action_safe, m_title_safe, m_horizon, m_vanishing, m_grid, m_ruler, m_landmarks, m_boxes;
+    Gtk::ToggleButton m_measure;
+
+    // View column: viewport with readouts, shot strip.
+    Gtk::Box m_view_column{Gtk::Orientation::VERTICAL, 0};
+    Gtk::Overlay m_view_overlay;
+    Gtk::Label m_camera_info, m_measure_info;
+    Gtk::Box m_strip{Gtk::Orientation::HORIZONTAL, 6};
+    std::vector<Shot> m_shots;
+    std::vector<Glib::RefPtr<Gdk::Texture>> m_thumbs;
+    int m_next_shot = 0;
 
     Viewport m_viewport;
 };

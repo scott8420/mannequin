@@ -23,6 +23,7 @@ add_library(mannequin_core STATIC
     src/core/Mesh.cpp
     src/core/Camera.cpp
     src/core/Edit.cpp
+    src/core/Storyboard.cpp
 )
 target_include_directories(mannequin_core PUBLIC include)
 target_link_libraries(mannequin_core PRIVATE nlohmann_json::nlohmann_json)
