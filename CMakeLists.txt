@@ -21,6 +21,8 @@ add_library(mannequin_core STATIC
     src/core/Scene.cpp
     src/core/Files.cpp
     src/core/Mesh.cpp
+    src/core/ActionFigure.cpp
+    src/core/FigureData.cpp
     src/core/Camera.cpp
     src/core/Edit.cpp
     src/core/Storyboard.cpp

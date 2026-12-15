@@ -1,5 +1,7 @@
 #include "core/Skeleton.hpp"
 
+#include "core/FigureData.hpp"
+
 #include <algorithm>
 
 namespace mannequin {
@@ -50,7 +52,18 @@ Skeleton build_rest_skeleton(const BodyParams& b) {
     auto torso = [&](double f) { return hipY + (f - kHip) / (kChin0 - kHip) * (C - hipY); };
     auto leg   = [&](double f) { return f / kHip * hipY; };
 
-    const double shoulderY = torso(kShoulder);
+    // The action figure's shoulder and hip joints sit where its body has them
+    // (MakeHuman's joint centres, between its woman and man by build), so
+    // the arms and legs turn about the right points of the sculpt.
+    const bool figure = b.style == BodyStyle::Anatomical;
+    const double t = std::clamp(b.build, 0.0, 1.0);
+    auto data = [&](J j, int axis) {
+        const auto& f = figure_data::kFemaleLandmarks.joint[static_cast<int>(j)];
+        const auto& m = figure_data::kMaleLandmarks.joint[static_cast<int>(j)];
+        return f[axis] + (m[axis] - f[axis]) * t;
+    };
+
+    const double shoulderY = torso(figure ? data(J::ShoulderL, 1) : kShoulder);
     const double neckBase = torso(kNeckBase);
     // The neck slider moves the neck base, but never down past the shoulders.
     const double neckY    = C - std::min((C - neckBase) * b.neck, 0.9 * (C - shoulderY));
@@ -62,8 +75,9 @@ Skeleton build_rest_skeleton(const BodyParams& b) {
     const double ankleY    = leg(kAnkle);
 
     // build: 0 feminine .. 1 masculine.
-    const double shoulderHalf = 0.5 * kShoulderW * scale * (0.90 + 0.12 * b.build) * b.shoulders;
-    const double hipHalf      = 0.5 * kHipJointW * scale * (1.12 - 0.14 * b.build) * b.hips;
+    const double wide = figure ? figure_width_factor(b) : 1.0;
+    const double shoulderHalf = (figure ? data(J::ShoulderL, 0) : 0.5 * kShoulderW * (0.90 + 0.12 * b.build)) * scale * wide * b.shoulders;
+    const double hipHalf      = (figure ? data(J::HipL, 0) : 0.5 * kHipJointW * (1.12 - 0.14 * b.build)) * scale * wide * b.hips;
     const double clavHalf     = 0.02 * scale;
 
     const double armS  = scale * b.arms;

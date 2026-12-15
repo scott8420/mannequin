@@ -39,4 +39,9 @@ double heads_for_age(double age);       // about 4 at 1 year, 7.5 adult
 double stature_for_age(double age);     // cm, average across sexes
 double leg_factor_for_age(double age);  // relative leg length, 1.0 adult
 
+// The action figure's widths keep to the head unit (Loomis gives them in
+// heads), so an 8-head ideal is slimmer for its height than the 7.5-head
+// figure as modelled; within reason, as a child is not a stout adult.
+double figure_width_factor(const BodyParams& b);
+
 }  // namespace mannequin

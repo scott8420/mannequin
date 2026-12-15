@@ -34,7 +34,12 @@ std::vector<Vec3> posed_points(const Skeleton& s, const Mesh& m, const Pose& p, 
     std::vector<Vec3> out;
     for (const MeshVertex& v : m.vertices)
         if (v.position.y >= y_min && v.position.y <= y_max)
-            out.push_back(place.to_world(skin[v.joint[0]].transform_point(v.position)));
+        {
+            Vec3 q{};
+            for (int k = 0; k < MeshVertex::kInfluences; ++k)
+                if (v.weight[k] != 0) q = q + skin[v.joint[k]].transform_point(v.position) * v.weight[k];
+            out.push_back(place.to_world(q));
+        }
     return out;
 }
 

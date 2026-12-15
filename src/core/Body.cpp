@@ -39,6 +39,7 @@ constexpr std::array<std::pair<double, double>, 6> kLegs{{
 double heads_for_age(double age) { return table(kHeads, age); }
 double stature_for_age(double age) { return table(kStature, age); }
 double leg_factor_for_age(double age) { return table(kLegs, age); }
+double figure_width_factor(const BodyParams& b) { return std::clamp(7.5 / b.heads, 0.9, 1.05); }
 
 BodyParams preset(Preset p) {
     BodyParams b;

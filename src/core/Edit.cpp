@@ -12,7 +12,8 @@ std::vector<Vec3> skinned_positions(const Skeleton& s, const Mesh& m, const Pose
     out.reserve(m.vertices.size());
     for (const MeshVertex& v : m.vertices) {
         Vec3 q = skin[v.joint[0]].transform_point(v.position) * v.weight[0];
-        if (v.weight[1] != 0) q = q + skin[v.joint[1]].transform_point(v.position) * v.weight[1];
+        for (int k = 1; k < MeshVertex::kInfluences; ++k)
+            if (v.weight[k] != 0) q = q + skin[v.joint[k]].transform_point(v.position) * v.weight[k];
         out.push_back(q);
     }
     return out;

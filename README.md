@@ -98,13 +98,13 @@ progress bar.
 
 ## In 1.0
 
-- **Bodies generated in code** from stature and "heads tall" (about 7.5 for an
+- **Bodies built for your proportions** from stature and "heads tall" (about 7.5 for an
   adult, 4 to 6 for children), with sliders for age, build, mass, and leg, arm
   and neck length. Presets for adult male, adult female, the 8-head ideal
   (male and female, after Loomis), child, teen, comic hero (male and female)
   and elderly. The figure is a classic wooden artist's
-  mannequin, or (Body page) a sculpted grey action figure with muscles,
-  male or female forms set by Build, and finger-block hands.
+  mannequin, or (Body page) a smooth grey action figure: a realistic male or
+  female body (Build blends between them), skinned so it bends at the joints.
 - **Posing** with anatomical joint limits, rotation rings, and drag-a-hand or
   drag-a-foot IK. Mirror, undo, and pose presets.
 - **Storyboard camera:** focal length from 18 to 200 mm, shot sizes (close-up
@@ -154,8 +154,13 @@ src/selftest.cpp         checks the core headless
 include/ui, src/ui       the GTK app: window, sidebar, GL viewport
 shaders/                 GLSL ES (skinned body, floor, shadow, ink, overlays), compiled into the binary
 data/                    icon, .desktop, resource list
+tools/                   make_figure_data.py: rebuilds src/core/FigureData.cpp (Python + numpy; not needed to build)
 ```
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The action figure's body is the [MakeHuman](http://www.makehumancommunity.org)
+base mesh and morph targets, CC0 1.0 (public domain), baked into
+`src/core/FigureData.cpp` by `tools/make_figure_data.py`.
