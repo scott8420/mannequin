@@ -894,14 +894,15 @@ void Viewport::on_unrealize() {
 }
 
 void Viewport::upload(unsigned vao, unsigned vbo, unsigned ibo, const Mesh& mesh) {
-    // Interleaved: position 3, normal 3, joints 2, weights 2, pick 1.
-    constexpr int kFloats = 11;
+    // Interleaved: position 3, normal 3, joints 4, weights 4, pick 1.
+    constexpr int kFloats = 15;
     std::vector<float> v;
     v.reserve(mesh.vertices.size() * kFloats);
     for (const MeshVertex& mv : mesh.vertices) {
         v.insert(v.end(), {float(mv.position.x), float(mv.position.y), float(mv.position.z),
                            float(mv.normal.x), float(mv.normal.y), float(mv.normal.z),
-                           float(mv.joint[0]), float(mv.joint[1]), float(mv.weight[0]), float(mv.weight[1]),
+                           float(mv.joint[0]), float(mv.joint[1]), float(mv.joint[2]), float(mv.joint[3]),
+                           float(mv.weight[0]), float(mv.weight[1]), float(mv.weight[2]), float(mv.weight[3]),
                            float(mv.pick)});
     }
     glBindVertexArray(vao);
@@ -911,7 +912,7 @@ void Viewport::upload(unsigned vao, unsigned vbo, unsigned ibo, const Mesh& mesh
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(mesh.indices.size() * sizeof(std::uint32_t)), mesh.indices.data(),
                  GL_STATIC_DRAW);
     const GLsizei stride = kFloats * sizeof(float);
-    const int sizes[] = {3, 3, 2, 2, 1};
+    const int sizes[] = {3, 3, 4, 4, 1};
     std::size_t offset = 0;
     for (int a = 0; a < 5; ++a) {
         glEnableVertexAttribArray(a);

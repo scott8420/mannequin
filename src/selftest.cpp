@@ -424,8 +424,12 @@ static void check_mesh(const BodyParams& b, const char* label) {
     bool ok_idx = true, ok_w = true, ok_n = true;
     for (std::uint32_t i : m.indices) ok_idx = ok_idx && i < m.vertices.size();
     for (const MeshVertex& v : m.vertices) {
-        ok_w = ok_w && near(v.weight[0] + v.weight[1], 1.0, 1e-12) && v.joint[0] >= 0 && v.joint[0] < kJointCount &&
-               v.joint[1] >= 0 && v.joint[1] < kJointCount;
+        double sum = 0;
+        for (int k = 0; k < MeshVertex::kInfluences; ++k) {
+            sum += v.weight[k];
+            ok_w = ok_w && v.weight[k] >= 0 && v.weight[k] <= v.weight[0] && v.joint[k] >= 0 && v.joint[k] < kJointCount;
+        }
+        ok_w = ok_w && near(sum, 1.0, 1e-12);
         ok_n = ok_n && near(length(v.normal), 1.0, 1e-9);
         lo = std::min(lo, v.position.y); hi = std::max(hi, v.position.y); maxX = std::max(maxX, std::fabs(v.position.x));
     }
@@ -436,9 +440,30 @@ static void check_mesh(const BodyParams& b, const char* label) {
     CHECK(lo >= -1e-9 && lo < 0.002, "%s: mesh doesn't stand on the floor (lowest %.4f)", label, lo);
     CHECK(maxX >= 0.5 * L.shoulder_width, "%s: shoulders not covered", label);
 
-    // Every part is closed (each edge used twice, once each way) and wound outward.
+    // Every wooden part is closed (each edge used twice, once each way) and
+    // wound outward; the action figure is one closed skin cut into parts by
+    // joint, so it is checked whole, its edges matched by position.
     bool closed = true, outward = true;
+    if (b.style == BodyStyle::Anatomical) {
+        std::map<std::tuple<long, long, long>, std::uint32_t> at;
+        auto id = [&](std::uint32_t i) {
+            const Vec3& q = m.vertices[i].position;
+            return at.try_emplace({std::lround(q.x * 1e7), std::lround(q.y * 1e7), std::lround(q.z * 1e7)},
+                                  static_cast<std::uint32_t>(at.size())).first->second;
+        };
+        std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
+        double vol = 0;
+        for (std::size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+            const std::uint32_t t[3] = {id(m.indices[i]), id(m.indices[i + 1]), id(m.indices[i + 2])};
+            for (int e = 0; e < 3; ++e) ++edges[{t[e], t[(e + 1) % 3]}];
+            vol += dot(m.vertices[m.indices[i]].position,
+                       cross(m.vertices[m.indices[i + 1]].position, m.vertices[m.indices[i + 2]].position)) / 6;
+        }
+        for (const auto& [e, n] : edges) closed = closed && n == 1 && edges.count({e.second, e.first}) == 1;
+        outward = vol > 0;
+    }
     for (const MeshPart& p : m.parts) {
+        if (b.style == BodyStyle::Anatomical) break;
         std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
         double vol = 0;
         for (std::uint32_t i = p.first_index; i < p.first_index + p.index_count; i += 3) {
@@ -478,7 +503,8 @@ static void check_mesh(const BodyParams& b, const char* label) {
     CHECK(near(handLow, L.fingertip, 0.012 * L.crown), "%s: mitten ends at %.3f, fingertip at %.3f", label, handLow, L.fingertip);
     CHECK(near(footFront - footBack, L.foot_length, 0.12 * L.foot_length), "%s: foot %.3f long, expected %.3f", label, footFront - footBack, L.foot_length);
 
-    // Skinned at rest, nothing moves; posed, every vertex follows its joint rigidly.
+    // Skinned at rest, nothing moves; posed, every vertex follows its joints
+    // (rigidly, when it has one).
     Pose p;
     p[J::ElbowL] = from_angles({-90, 0, 0});
     p[J::Chest] = from_angles({15, 10, 0});
@@ -486,9 +512,12 @@ static void check_mesh(const BodyParams& b, const char* label) {
     const auto skin = skinning_matrices(s, w);
     bool rigid = true;
     for (const MeshVertex& v : m.vertices) {
-        const int j = v.joint[0];
-        const Vec3 posed = skin[j].transform_point(v.position);
-        const Vec3 expect = w.position[j] + w.rotation[j].rotate(v.position - s.rest_world(static_cast<J>(j)));
+        Vec3 posed{}, expect{};
+        for (int k = 0; k < MeshVertex::kInfluences; ++k) {
+            const int j = v.joint[k];
+            posed = posed + skin[j].transform_point(v.position) * v.weight[k];
+            expect = expect + (w.position[j] + w.rotation[j].rotate(v.position - s.rest_world(static_cast<J>(j)))) * v.weight[k];
+        }
         rigid = rigid && near3(posed, expect, 1e-5);
     }
     CHECK(rigid, "%s: skinned vertices don't follow their joints", label);
@@ -931,16 +960,16 @@ static void check_lighting() {
 // ── M6: files ───────────────────────────────────────────────────────────────
 // ── The action figure ───────────────────────────────────────────────────────
 static void check_anatomy() {
-    // The switch changes the body, not the rig; female and male forms differ.
+    // The switch changes the body, and the rig takes the action figure's own
+    // proportions (so its joints sit in the sculpt); stature and heads stay.
     BodyParams male = preset(Preset::AdultMale), female = preset(Preset::AdultFemale);
     male.style = female.style = BodyStyle::Anatomical;
     const Skeleton sm = build_rest_skeleton(male), sf = build_rest_skeleton(female);
     BodyParams wooden = male;
     wooden.style = BodyStyle::Wooden;
     const Skeleton sw = build_rest_skeleton(wooden);
-    bool same_rig = true;
-    for (int j = 0; j < kJointCount; ++j) same_rig = same_rig && near3(sm.rest_world(J(j)), sw.rest_world(J(j)), 0);
-    CHECK(same_rig, "body style leaves the skeleton alone");
+    CHECK(near(sm.landmarks.crown, sw.landmarks.crown, 0) && near(sm.landmarks.chin, sw.landmarks.chin, 0),
+          "body style keeps stature and head height");
     const Mesh mm = build_mannequin_mesh(sm, male), mf = build_mannequin_mesh(sf, female), mw = build_mannequin_mesh(sw, wooden);
     CHECK(mm.vertices.size() != mw.vertices.size(), "action figure is its own mesh");
 
@@ -953,15 +982,11 @@ static void check_anatomy() {
     };
     CHECK(chest_reach(mf) > chest_reach(mm) * 1.05, "female chest forms (%.2f vs %.2f)", chest_reach(mf), chest_reach(mm));
 
-    // Hands: a palm, four fingers in two blocks each and a two-piece thumb, all on the wrist.
-    int hand_parts = 0;
-    for (const MeshPart& p : mm.parts) hand_parts += p.joint == J::WristL;
-    CHECK(hand_parts == 1 + 8 + 2, "action figure hand has finger blocks (%d parts on the wrist)", hand_parts);
-
-    // Every part's vertices ride one joint (rigid parts, cut at the joints).
-    bool rigid = true;
-    for (const MeshVertex& v : mm.vertices) rigid = rigid && v.weight[0] == 1 && v.joint[0] == v.joint[1];
-    CHECK(rigid, "action figure parts are rigid");
+    // One smooth skin: the joints blend (shoulders, elbows, hips, knees).
+    int blended = 0;
+    for (const MeshVertex& v : mm.vertices) blended += v.weight[1] > 0.2;
+    CHECK(blended > int(mm.vertices.size() / 10), "action figure is skinned smoothly (%d blended vertices)", blended);
+    CHECK(mm.vertices.size() == mf.vertices.size(), "male and female share one mesh");
 
     // Saved and read back.
     const BodyParams g = figure_from_json(figure_to_json(female));
@@ -1008,7 +1033,10 @@ static void check_anatomy() {
         const char* n = man ? "ideal male" : "ideal female";
         CHECK(near(b.heads, 8.0, 1e-9), "%s: not 8 heads", n);
         CHECK(near((S - s.rest_world(J::Abdomen).y) / H, 3.0, 0.2), "%s: navel at %.2f heads", n, (S - s.rest_world(J::Abdomen).y) / H);
-        const double crotch = (S - (s.landmarks.hip - 0.045 * S)) / H;
+        double crotchY = 1e9;   // the lowest point of the centre line above the knees
+        for (const MeshVertex& v : mesh.vertices)
+            if (std::fabs(v.position.x) < 1e-9 && v.position.y > s.landmarks.knee) crotchY = std::min(crotchY, v.position.y);
+        const double crotch = (S - crotchY) / H;
         CHECK(near(crotch, 4.0, 0.15), "%s: crotch at %.2f heads", n, crotch);
         const double sh = widest(1.3, 1.7), waist = narrowest(2.9, 3.4), hips = widest(3.5, 4.1);
         CHECK(near(sh, man ? 2.33 : 2.0, 0.15), "%s: shoulders %.2f heads wide", n, sh);

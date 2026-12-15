@@ -5,10 +5,11 @@
 #include <cstdint>
 #include <vector>
 
-// Mesh -- the wooden artist's mannequin, generated from the skeleton and the
-// body params (SPEC principle 1: no model files). Rigid wooden segments with
-// ball joints, so most vertices follow one joint; the format and the shader
-// carry two weights so a smooth body (v2) and clothing (v3) slot in.
+// Mesh -- the figure, built for the skeleton and the body params. The wooden
+// mannequin is generated (rigid segments with ball joints, every vertex on one
+// joint). The action figure is the MakeHuman base mesh (CC0), baked into
+// FigureData.cpp and fitted to the skeleton here; it is skinned smoothly, up
+// to four joints per vertex.
 //
 // Positions are the rest pose in the figure's frame, metres. The renderer
 // skins them with skinning_matrices() from Pose.hpp.
@@ -17,8 +18,9 @@ namespace mannequin {
 struct MeshVertex {
     Vec3 position;
     Vec3 normal;
-    int joint[2] = {0, 0};
-    double weight[2] = {1, 0};
+    static constexpr int kInfluences = 4;
+    int joint[kInfluences] = {0, 0, 0, 0};       // the first carries the largest weight
+    double weight[kInfluences] = {1, 0, 0, 0};   // sums to 1
     int pick = 0;  // the joint selected by clicking here (usually joint[0])
 };
 
@@ -37,5 +39,6 @@ struct Mesh {
 };
 
 Mesh build_mannequin_mesh(const Skeleton& s, const BodyParams& body);
+Mesh build_action_figure_mesh(const Skeleton& s, const BodyParams& body);   // ActionFigure.cpp
 
 }  // namespace mannequin

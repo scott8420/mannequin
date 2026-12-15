@@ -1,5 +1,7 @@
 #include "core/Skeleton.hpp"
 
+#include "core/FigureData.hpp"
+
 #include <algorithm>
 
 namespace mannequin {
@@ -35,40 +37,84 @@ Vec3 Skeleton::rest_world(J j) const {
 }
 
 Skeleton build_rest_skeleton(const BodyParams& b) {
+    // The proportions as fractions of stature, for a 7.5-head adult. The
+    // action figure takes its own from its body (MakeHuman's joint centres,
+    // between its woman and man by build), so at its own proportions the rig
+    // fits the sculpt exactly and the sliders change it from there.
+    struct Ratios {
+        double chin0 = kChin0, neck = kNeckBase, shoulder = kShoulder, clavicle = kClavicle, chest = kChest,
+               abdomen = kAbdomen, hip = kHip, knee = kKnee, ankle = kAnkle;
+        double upper = kUpperArm, fore = kForearm, hand = kHand, foot = kFoot;
+        double shoulder_half = 0.5 * kShoulderW, hip_half = 0.5 * kHipJointW;
+        Vec3 thumb{-0.008, -0.025, 0.02};   // from the wrist
+        Vec3 toe{0, 0.015, 0.70};           // height; z as a fraction of the foot
+        double crotch = 0;                  // the figure's own; 0: the hip ratio's
+    } r;
+    const bool figure = b.style == BodyStyle::Anatomical;
+    if (figure) {
+        const double t = std::clamp(b.build, 0.0, 1.0);
+        const auto &F = figure_data::kFemaleLandmarks, &M = figure_data::kMaleLandmarks;
+        auto mix = [&](double f, double m) { return f + (m - f) * t; };
+        auto y = [&](J j) { return mix(F.joint[static_cast<int>(j)][1], M.joint[static_cast<int>(j)][1]); };
+        auto at = [&](J j) {
+            const auto &f = F.joint[static_cast<int>(j)], &m = M.joint[static_cast<int>(j)];
+            return Vec3{mix(f[0], m[0]), mix(f[1], m[1]), mix(f[2], m[2])};
+        };
+        r.chin0 = mix(F.chin, M.chin);
+        r.neck = y(J::Neck), r.shoulder = y(J::ShoulderL), r.clavicle = y(J::ClavicleL), r.chest = y(J::Chest);
+        r.abdomen = y(J::Abdomen), r.hip = y(J::Pelvis), r.knee = y(J::KneeL), r.ankle = y(J::AnkleL);
+        r.upper = y(J::ShoulderL) - y(J::ElbowL), r.fore = y(J::ElbowL) - y(J::WristL);
+        r.hand = y(J::WristL) - mix(F.fingertip, M.fingertip);
+        r.foot = mix(F.toe_tip, M.toe_tip) - mix(F.heel, M.heel);
+        r.shoulder_half = at(J::ShoulderL).x, r.hip_half = at(J::HipL).x;
+        r.thumb = at(J::ThumbL) - at(J::WristL);
+        r.toe = {0, at(J::ToeL).y, (at(J::ToeL).z - at(J::AnkleL).z) / r.foot};
+        r.crotch = mix(F.crotch, M.crotch);
+    } else {
+        // build: 0 feminine .. 1 masculine.
+        r.shoulder_half *= 0.90 + 0.12 * b.build;
+        r.hip_half *= 1.12 - 0.14 * b.build;
+    }
+
     const double S = b.stature_cm / 100.0;       // metres
     const double H = S / b.heads;                 // head height
     const double C = S - H;                       // chin height
-    const double scale = C / kChin0;              // what "stature" the body below the chin acts like
+    const double scale = C / r.chin0;             // what "stature" the body below the chin acts like
 
     // Hip height: the adult ratio of the chin height, scaled for age and legs,
     // then kept inside sensible bounds so extreme sliders can't invert the body.
     const double legf = leg_factor_for_age(b.age) * b.legs;
-    const double hipY = std::clamp(kHip / kChin0 * C * legf, 0.30 * C, 0.75 * C);
+    // The action figure's legs are set by its crotch, which lands where the
+    // wooden mannequin's does (4.5 hundredths of the stature under its hip),
+    // so a preset's legs mean the same in both styles.
+    const double woodHip = kHip / kChin0 * C * legf;
+    const double hipY = std::clamp(r.crotch > 0 ? (woodHip - 0.045 * S) * r.hip / r.crotch : r.hip / r.chin0 * C * legf,
+                                   0.30 * C, 0.75 * C);
 
     // Torso landmarks are spread between hip and chin, leg landmarks between
     // floor and hip, so every slider keeps the chain in order.
-    auto torso = [&](double f) { return hipY + (f - kHip) / (kChin0 - kHip) * (C - hipY); };
-    auto leg   = [&](double f) { return f / kHip * hipY; };
+    auto torso = [&](double f) { return hipY + (f - r.hip) / (r.chin0 - r.hip) * (C - hipY); };
+    auto leg   = [&](double f) { return f / r.hip * hipY; };
 
-    const double shoulderY = torso(kShoulder);
-    const double neckBase = torso(kNeckBase);
+    const double shoulderY = torso(r.shoulder);
+    const double neckBase = torso(r.neck);
     // The neck slider moves the neck base, but never down past the shoulders.
     const double neckY    = C - std::min((C - neckBase) * b.neck, 0.9 * (C - shoulderY));
     const double headY    = C + 0.2 * H;                    // skull pivot, about ear level
-    const double clavY     = torso(kClavicle);
-    const double chestY    = torso(kChest);
-    const double abdY      = torso(kAbdomen);
-    const double kneeY     = leg(kKnee);
-    const double ankleY    = leg(kAnkle);
+    const double clavY     = torso(r.clavicle);
+    const double chestY    = torso(r.chest);
+    const double abdY      = torso(r.abdomen);
+    const double kneeY     = leg(r.knee);
+    const double ankleY    = leg(r.ankle);
 
-    // build: 0 feminine .. 1 masculine.
-    const double shoulderHalf = 0.5 * kShoulderW * scale * (0.90 + 0.12 * b.build) * b.shoulders;
-    const double hipHalf      = 0.5 * kHipJointW * scale * (1.12 - 0.14 * b.build) * b.hips;
+    const double wide = figure ? figure_width_factor(b) : 1.0;
+    const double shoulderHalf = r.shoulder_half * scale * wide * b.shoulders;
+    const double hipHalf      = r.hip_half * scale * wide * b.hips;
     const double clavHalf     = 0.02 * scale;
 
     const double armS  = scale * b.arms;
-    const double upper = kUpperArm * armS, fore = kForearm * armS, hand = kHand * armS;
-    const double foot  = kFoot * scale * std::min(legf, 1.0);
+    const double upper = r.upper * armS, fore = r.fore * armS, hand = r.hand * armS;
+    const double foot  = r.foot * scale * std::min(legf, 1.0);
 
     // World rest positions, then turned into parent-relative offsets below.
     std::array<Vec3, kJointCount> w{};
@@ -87,12 +133,12 @@ Skeleton build_rest_skeleton(const BodyParams& b) {
         at(L ? J::ShoulderL : J::ShoulderR) = {sx * shoulderHalf, shoulderY, 0};
         at(L ? J::ElbowL : J::ElbowR)       = {sx * shoulderHalf, shoulderY - upper, 0};
         at(L ? J::WristL : J::WristR)       = {sx * shoulderHalf, shoulderY - upper - fore, 0};
-        at(L ? J::ThumbL : J::ThumbR)       = {sx * (shoulderHalf - 0.008 * scale),
-                                               shoulderY - upper - fore - 0.025 * scale, 0.02 * scale};
+        at(L ? J::ThumbL : J::ThumbR)       = {sx * (shoulderHalf + r.thumb.x * scale),
+                                               shoulderY - upper - fore + r.thumb.y * scale, r.thumb.z * scale};
         at(L ? J::HipL : J::HipR)           = {sx * hipHalf, hipY - 0.03 * scale, 0};
         at(L ? J::KneeL : J::KneeR)         = {sx * hipHalf, kneeY, 0};
         at(L ? J::AnkleL : J::AnkleR)       = {sx * hipHalf, ankleY, 0};
-        at(L ? J::ToeL : J::ToeR)           = {sx * hipHalf, 0.015 * scale, foot * 0.70};
+        at(L ? J::ToeL : J::ToeR)           = {sx * hipHalf, r.toe.y * scale, foot * r.toe.z};
     }
 
     // Limits, in degrees, for the left side and the spine (see Pose.hpp for
