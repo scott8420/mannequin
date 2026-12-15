@@ -86,6 +86,8 @@ struct TransferGrid {
     std::vector<double> xs, ys;
 };
 constexpr int kGridSizes[] = {0, 3, 4, 6, 8, 10, 12, 16};   // 0 = off
+// A custom grid can be 2 to kGridMax across; transfer_grid clamps to that.
+constexpr int kGridMin = 2, kGridMax = 64;
 TransferGrid transfer_grid(int across, double frame_aspect);
 
 // ── Saved shots ─────────────────────────────────────────────────────────────

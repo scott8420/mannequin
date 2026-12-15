@@ -528,12 +528,20 @@ Gtk::Widget& Shell::build_camera_page() {
     {
         std::vector<Glib::ustring> sizes;
         for (int n : kGridSizes) sizes.emplace_back(n == 0 ? std::string("No transfer grid") : std::format("Grid, {} squares across", n));
+        sizes.emplace_back("Custom grid");
         m_transfer.set_model(Gtk::StringList::create(sizes));
+        m_transfer_custom.set_adjustment(Gtk::Adjustment::create(20, kGridMin, kGridMax, 1, 4, 0));
+        m_transfer_custom.set_digits(0);
+        m_transfer_custom.set_numeric(true);
+        m_transfer_custom.set_tooltip_text("Squares across the frame");
+        m_transfer_custom.set_sensitive(false);
+        m_transfer_custom.signal_value_changed().connect(sigc::mem_fun(*this, &Shell::apply_overlays));
         m_transfer.set_hexpand(true);
         m_transfer.set_tooltip_text("A grid of square cells over the frame, for copying the drawing onto another page");
         m_transfer.property_selected().signal_changed().connect(sigc::mem_fun(*this, &Shell::apply_overlays));
         auto* row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
         row->append(m_transfer);
+        row->append(m_transfer_custom);
         row->append(*check(m_transfer_diagonals, "Diagonals", false));
         box->append(*row);
     }
@@ -649,7 +657,10 @@ void Shell::apply_overlays() {
     m_custom_ratio.set_sensitive(custom);
     o.frame_ratio = custom ? m_custom_ratio.get_value() : kFrameAspects[i].ratio;
     o.thirds = m_thirds.get_active();
-    o.transfer = kGridSizes[std::min<unsigned>(m_transfer.get_selected(), std::size(kGridSizes) - 1)];
+    const unsigned g = m_transfer.get_selected();
+    const bool custom_grid = g >= std::size(kGridSizes);
+    m_transfer_custom.set_sensitive(custom_grid);
+    o.transfer = custom_grid ? m_transfer_custom.get_value_as_int() : kGridSizes[g];
     o.transfer_diagonals = m_transfer_diagonals.get_active();
     m_transfer_diagonals.set_sensitive(o.transfer > 0);
     o.action_safe = m_action_safe.get_active();

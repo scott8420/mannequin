@@ -971,7 +971,7 @@ void Viewport::draw_scene(const Mat4& view_proj, const Vec3& eye) {
     uniform3(m_body_program, "u_paper", {lin(kPaper.x), lin(kPaper.y), lin(kPaper.z)});
     uniform3(m_body_program, "u_base", kWood);
     uniform3(m_body_program, "u_accent", kAccent);
-    glUniform1f(glGetUniformLocation(m_body_program, "u_selected"), float(m_selected));
+    glUniform1f(glGetUniformLocation(m_body_program, "u_selected"), m_offscreen ? -1.0f : float(m_selected));
     if (m_overlays.boxes) {
         glBindVertexArray(m_box_vao);
         glDrawElements(GL_TRIANGLES, m_box_index_count, GL_UNSIGNED_INT, nullptr);
@@ -1382,11 +1382,13 @@ Glib::RefPtr<Gdk::Texture> Viewport::render_offscreen(const Camera& cam, double 
     Glib::RefPtr<Gdk::Texture> tex;
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
         m_transparent = transparent;
+        m_offscreen = true;
         // Lines keep the weight they have in the view, relative to the frame.
         m_line_scale = double(h) / std::max(1.0, (guide.y1 - guide.y0) / 2 * std::max(1, get_height()));
         render_image(fbo, w, h, crop_matrix(guide) * cam.projection(view_aspect) * cam.view(), cam.eye(), 0.05, 200.0,
                      cam.ortho());
         m_transparent = false;
+        m_offscreen = false;
         m_line_scale = 0;
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         if (transfer_grid && m_overlays.transfer > 0 && m_overlay_program) {

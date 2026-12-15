@@ -934,7 +934,7 @@ static void check_aspects() {
           "bad aspects read as off");
     // Transfer grid: square cells, edges included, rows from the top.
     for (double a : {16.0 / 9, 2.39, 1.0, 0.75})
-        for (int n : {3, 4, 8, 12}) {
+        for (int n : {2, 3, 4, 8, 12, 24, 40, kGridMax}) {
             const TransferGrid g = transfer_grid(n, a);
             bool ok = int(g.xs.size()) == n + 1 && g.xs.front() == 0 && g.xs.back() == 1 && g.ys.front() == 0 &&
                       g.ys.back() == 1;
@@ -945,6 +945,7 @@ static void check_aspects() {
             CHECK(ok, "transfer grid %d across at %.2f", n, a);
         }
     CHECK(transfer_grid(0, 1.5).xs.empty() && transfer_grid(4, 0).ys.empty(), "transfer grid off");
+    CHECK(int(transfer_grid(500, 1.5).xs.size()) == kGridMax + 1, "custom transfer grid clamps to %d across", kGridMax);
     CHECK(aspect_name(1.5) == "1.50:1" && aspect_ratio(aspect_name(1.5)) == 1.5 && aspect_name(0) == "Off", "custom aspect names");
 }
 

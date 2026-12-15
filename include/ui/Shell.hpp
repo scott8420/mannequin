@@ -133,6 +133,7 @@ private:
     Gtk::CheckButton m_thirds, m_action_safe, m_title_safe, m_horizon, m_vanishing, m_grid, m_ruler, m_landmarks, m_boxes;
     Gtk::ToggleButton m_measure;
     Gtk::DropDown m_transfer;
+    Gtk::SpinButton m_transfer_custom;
     Gtk::CheckButton m_transfer_diagonals;
 
     // Light page.

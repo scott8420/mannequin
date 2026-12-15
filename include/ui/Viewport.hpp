@@ -236,6 +236,7 @@ private:
     Mat4 m_shadow_mat;
     int m_shadow_light = -1;
     bool m_transparent = false;        // during a transparent export
+    bool m_offscreen = false;          // during an export or thumbnail: no selection highlight
     double m_line_scale = 0;           // ink weight scale during an export, 0 = the view's           // index into m_lights, -1 for none this frame
 
     sigc::signal<void(double)> m_focal_changed;
